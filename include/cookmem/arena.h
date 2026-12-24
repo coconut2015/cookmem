@@ -18,8 +18,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
-#include <utility>
 
 #include "config.h"
 #include "rbtree.h"
@@ -77,20 +75,13 @@ public:
 };
 
 /// @cond INTERNAL
-// Converts only to std::size_t, to find functions with exactly that parameter.
-struct ExactSize
-{
-    template<class T, class = typename std::enable_if<std::is_same<T, std::size_t>::value>::type>
-    operator T () const;
-};
-
 // Uses the optional void* getSegment (std::size_t& size, std::size_t maxSize)
-// of an arena, and no other function that could be called with these arguments.
-// The int argument makes this overload preferred when it is valid.
+// of an arena.  The cast only accepts a function with exactly this signature.
+// The int argument makes this overload preferred when there is one.
 template<class Arena>
 auto
 getSegmentUpToImpl (Arena& arena, std::size_t& size, std::size_t maxSize, int)
-    -> typename std::enable_if<std::is_same<decltype (arena.getSegment (size, std::declval<ExactSize> ())), void*>::value, void*>::type
+    -> decltype (static_cast<void* (Arena::*) (std::size_t&, std::size_t)> (&Arena::getSegment), static_cast<void*> (nullptr))
 {
     return arena.getSegment (size, maxSize);
 }

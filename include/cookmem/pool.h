@@ -1917,7 +1917,7 @@ private:
         if (m_footprintLimit == 0)
         {
             seg = (MemSegment*)m_arena.getSegment (segSize);
-            m_logger.logGetSegment (seg, segSize);
+            m_logger.logGetSegment (seg, (seg != nullptr) ? segSize : estSize);
         }
         else
         {

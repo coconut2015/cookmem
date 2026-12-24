@@ -552,10 +552,32 @@ public:
     using RoundingArena::getSegment;
 
     void*
-    getSegment (std::size_t&, bool)
+    getSegment (std::size_t&, std::size_t, bool = false)
     {
         throw std::logic_error ("unrelated function called");
     }
+};
+
+/** An arena that only inherits the functions of MmapArena. */
+class InheritedArena : public cookmem::MmapArena
+{
+};
+
+/**
+ * An arena that replaces the getSegment () of MmapArena.  The pool must not
+ * go past it to the one with the maximum size.
+ */
+class ReplacedArena : public cookmem::MmapArena
+{
+public:
+    void*
+    getSegment (std::size_t& size)
+    {
+        ++m_numCalls;
+        return cookmem::MmapArena::getSegment (size);
+    }
+
+    int m_numCalls = 0;
 };
 
 /** A cache tree that only has the functions CachedArena needs. */
@@ -631,6 +653,17 @@ test11 ()
         checkFootprintLimit (mallocCtx, limit, 100);
         cookmem::CachedMemContext<> cachedCtx;
         checkFootprintLimit (cachedCtx, limit, 100);
+        cookmem::SimpleMemContext<InheritedArena> inheritedCtx;
+        checkFootprintLimit (inheritedCtx, limit, 100);
+    }
+    {
+        cookmem::SimpleMemContext<ReplacedArena> memCtx;
+        memCtx.setFootprintLimit (1024);
+        ASSERT_EQ (nullptr, memCtx.allocate (100));
+        ASSERT_EQ (1, memCtx.getArena ().m_numCalls);
+        memCtx.setFootprintLimit (65536);
+        ASSERT_NE (nullptr, memCtx.allocate (100));
+        ASSERT_EQ (2, memCtx.getArena ().m_numCalls);
     }
 
     // A cached segment that is too large is left in the cache, and a new one
