@@ -22,6 +22,7 @@
 #include <memory_resource>
 #include <new>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <cookmem.h>
@@ -191,6 +192,23 @@ testIsEqual ()
     return 0;
 }
 
+/**
+ * A copy uses the same context.  Assigning a resource would free the memory
+ * it allocated in another context, so it is not possible.
+ */
+static int
+testCopy ()
+{
+    ASSERT_EQ (false, std::is_copy_assignable<Resource>::value);
+    ASSERT_EQ (false, std::is_move_assignable<Resource>::value);
+
+    Context memCtx;
+    Resource resource (memCtx);
+    Resource copy (resource);
+    ASSERT_EQ (&memCtx, &copy.getContext ());
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -200,6 +218,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testAlignment ());
         ASSERT_EQ (0, testBadAlloc ());
         ASSERT_EQ (0, testIsEqual ());
+        ASSERT_EQ (0, testCopy ());
     }
     catch (const unittest::UnitTestException& ex)
     {
