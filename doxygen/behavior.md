@@ -54,8 +54,8 @@ arena, which reduces the footprint.  As a result:
 
 * The footprint can stay higher than the memory in use until the next
   trimming pass.  When a footprint limit is set and a new segment would go
-  over it, the pool releases the empty segments first, so they do not make
-  the allocation fail.
+  over it, the pool releases the empty segments and tries once more before
+  the allocation fails.
 * With cookmem::CachedArena, the released segments are cached by the arena
   and reused for later requests, including requests from other memory
   contexts that share the arena.

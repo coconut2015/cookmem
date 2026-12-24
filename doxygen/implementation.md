@@ -181,15 +181,16 @@ For a large request:
 
 A split leaves a remainder only if it is at least the minimum chunk size;
 otherwise the whole chunk is used.  Requests too large to represent
-(`MAX_REQUEST`, as in dlmalloc) fail immediately.  A request that would push
-the footprint over the limit set with `setFootprintLimit ()` fails instead of
-obtaining a new segment, like `malloc_set_footprint_limit` in dlmalloc.
-Before failing, the pool releases the segments that have become entirely
-free, since they count toward the footprint until the next trimming pass.
-The limit applies to the size of the segment the arena returns: the pool
-passes what is left of the limit, rounded down to the alignment, to the
-`getSegment (size, maxSize)` of the arena, if it has one, and returns a
-segment that is too large to the arena.
+(`MAX_REQUEST`, as in dlmalloc) fail immediately.
+
+A limit set with `setFootprintLimit ()`, like `malloc_set_footprint_limit` in
+dlmalloc, applies to the size of the segments the arena returns, which can be
+larger than requested.  If the size needed is more than what is left of the
+limit, the pool does not ask the arena, and if the segment is too large, the
+pool returns it to the arena.  If it did not get a segment, the pool releases
+the segments that have become entirely free, since they count toward the
+footprint until the next trimming pass, and tries once more if there were any.
+Otherwise the request fails.
 
 When an allocation fails, the logger is told and `nullptr` is returned.
 

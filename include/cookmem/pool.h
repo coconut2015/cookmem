@@ -26,7 +26,6 @@
 #endif /* _WIN32 */
 
 #include "config.h"
-#include "arena.h"
 #include "exception.h"
 #include "logger.h"
 #include "rbtree.h"
@@ -1863,27 +1862,42 @@ private:
 
     /**
      * Get a segment that does not make the footprint go over the limit.  The
-     * arena can return a segment larger than requested, so it is told how
-     * much is left.  The logger is only told if the arena is asked.
+     * arena can return a segment larger than requested, so the limit is
+     * checked again, and a segment that is too large is returned to the arena.
      *
      * @param [in,out]  segSize
-     *          the segment size needed, a multiple of ALLOCATION_ALIGNMENT.
-     *          It is updated to the actual size if a segment is returned.
+     *          the segment size needed.  It is updated to the actual size if
+     *          a segment is returned.
      * @return  the segment, or nullptr if there is none within the limit.
      */
     MemSegment*
     getSegmentWithinLimit (size_type& segSize)
     {
-        // The limit may have been set below the current footprint.
-        size_type maxSize = (m_footprint < m_footprintLimit) ? m_footprintLimit - m_footprint : 0;
-        // An arena can use all of it, so keep the segment size aligned.
-        maxSize &= ~ALIGN_MASK;
+        // A limit of 0 means no limit.  The limit may have been set below the
+        // current footprint.
+        size_type maxSize = ~static_cast<size_type> (0);
+        if (m_footprintLimit != 0)
+        {
+            maxSize = (m_footprint < m_footprintLimit) ? m_footprintLimit - m_footprint : 0;
+        }
         if (segSize > maxSize)
         {
             return nullptr;
         }
-        MemSegment* seg = (MemSegment*)cookmem::getSegmentUpTo (m_arena, segSize, maxSize);
-        m_logger.logGetSegment (seg, segSize);
+
+        size_type size = segSize;
+        MemSegment* seg = (MemSegment*)m_arena.getSegment (size);
+        if (seg != nullptr && size > maxSize)
+        {
+            m_arena.freeSegment (seg, size);
+            seg = nullptr;
+        }
+        if (seg != nullptr)
+        {
+            segSize = size;
+        }
+        // The logger is only told if the arena was asked.
+        m_logger.logGetSegment (seg, size);
         return seg;
     }
 
@@ -1913,25 +1927,16 @@ private:
          * Request memory segments from arena.
          */
         size_type segSize = estSize;
-        MemSegment* seg;
-        if (m_footprintLimit == 0)
+        MemSegment* seg = getSegmentWithinLimit (segSize);
+        if (seg == nullptr && m_footprintLimit != 0)
         {
-            seg = (MemSegment*)m_arena.getSegment (segSize);
-            m_logger.logGetSegment (seg, (seg != nullptr) ? segSize : estSize);
-        }
-        else
-        {
-            seg = getSegmentWithinLimit (segSize);
-            if (seg == nullptr)
+            // Empty segments count toward the footprint until the next
+            // trimming pass.  Release them before giving up.
+            size_type footprint = m_footprint;
+            trimEmptySegments ();
+            if (m_footprint != footprint)
             {
-                // Empty segments count toward the footprint until the next
-                // trimming pass.  Release them before giving up.
-                size_type footprint = m_footprint;
-                trimEmptySegments ();
-                if (m_footprint != footprint)
-                {
-                    seg = getSegmentWithinLimit (segSize);
-                }
+                seg = getSegmentWithinLimit (segSize);
             }
         }
 

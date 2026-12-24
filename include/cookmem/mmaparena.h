@@ -69,33 +69,11 @@ public:
     void*
     getSegment(std::size_t& size)
     {
-        return getSegmentOfSize (size, m_minSize);
-    }
-
-    /**
-     * Allocate an arena segment that is not larger than a maximum size.  The
-     * minimum segment size is reduced to the maximum size if necessary.
-     *
-     * @param [in,out]  size
-     *          the size of the segment, which is not larger than maxSize.
-     *          This value is updated upon successful request to indicate the
-     *          actual size obtained.
-     * @param   maxSize
-     *          the maximum size of the segment.  It is rounded down to a
-     *          multiple of ALLOCATION_ALIGNMENT.
-     * @return  the allocated pointer.  nullptr if allocation failed.
-     */
-    void*
-    getSegment (std::size_t& size, std::size_t maxSize)
-    {
-        // Segment sizes must be aligned.
-        maxSize &= ~(ALLOCATION_ALIGNMENT - 1);
-        if (size > maxSize)
+        if (size < m_minSize)
         {
-            return nullptr;
+            size = m_minSize;
         }
-        std::size_t minSize = (m_minSize < maxSize) ? m_minSize : maxSize;
-        return getSegmentOfSize (size, minSize);
+        return VirtualAlloc (nullptr, size, m_type, m_prot);
     }
 
     /**
@@ -121,18 +99,6 @@ public:
     }
 
 private:
-    void*
-    getSegmentOfSize (std::size_t& size, std::size_t minSize)
-    {
-        std::size_t segmentSize = (size < minSize) ? minSize : size;
-        void* ptr = VirtualAlloc (nullptr, segmentSize, m_type, m_prot);
-        if (ptr != nullptr)
-        {
-            size = segmentSize;
-        }
-        return ptr;
-    }
-
     std::size_t m_minSize;
     DWORD       m_prot;
     DWORD       m_type;
@@ -177,33 +143,16 @@ public:
     void*
     getSegment (std::size_t& size)
     {
-        return getSegmentOfSize (size, m_minSize);
-    }
-
-    /**
-     * Allocate an arena segment that is not larger than a maximum size.  The
-     * minimum segment size is reduced to the maximum size if necessary.
-     *
-     * @param [in,out]  size
-     *          the size of the segment, which is not larger than maxSize.
-     *          This value is updated upon successful request to indicate the
-     *          actual size obtained.
-     * @param   maxSize
-     *          the maximum size of the segment.  It is rounded down to a
-     *          multiple of ALLOCATION_ALIGNMENT.
-     * @return  the allocated pointer.  nullptr if allocation failed.
-     */
-    void*
-    getSegment (std::size_t& size, std::size_t maxSize)
-    {
-        // Segment sizes must be aligned.
-        maxSize &= ~(ALLOCATION_ALIGNMENT - 1);
-        if (size > maxSize)
+        if (size < m_minSize)
+        {
+            size = m_minSize;
+        }
+        void* ptr = mmap(nullptr, size, m_prot, m_flag, -1, 0);
+        if (ptr == MAP_FAILED)
         {
             return nullptr;
         }
-        std::size_t minSize = (m_minSize < maxSize) ? m_minSize : maxSize;
-        return getSegmentOfSize (size, minSize);
+        return ptr;
     }
 
     /**
@@ -231,19 +180,6 @@ public:
     }
 
 private:
-    void*
-    getSegmentOfSize (std::size_t& size, std::size_t minSize)
-    {
-        std::size_t segmentSize = (size < minSize) ? minSize : size;
-        void* ptr = mmap(nullptr, segmentSize, m_prot, m_flag, -1, 0);
-        if (ptr == MAP_FAILED)
-        {
-            return nullptr;
-        }
-        size = segmentSize;
-        return ptr;
-    }
-
     std::size_t m_minSize;
     int         m_prot;
     int         m_flag;
