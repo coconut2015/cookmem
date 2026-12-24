@@ -224,8 +224,9 @@ public:
     /**
      * Destroy an object created by create (), like delete: call its
      * destructor, then deallocate its memory.  If the destructor throws, the
-     * memory is still deallocated and the exception is passed on, unless the
-     * deallocation itself reports an error, which is thrown instead.
+     * memory is still deallocated and the exception is passed on.  If the
+     * deallocation then also reports an error, such as overwritten padding
+     * bytes, the program ends with std::terminate.
      *
      * A pointer to a polymorphic base class works, as with delete, when the
      * destructor is virtual.
@@ -244,16 +245,8 @@ public:
         // Find the start of the allocation before the destructor runs: with
         // multiple inheritance, a base class pointer can point inside it.
         void* mem = getObjectStart (ptr, std::is_polymorphic<U> ());
-        try
-        {
-            ptr->~U ();
-        }
-        catch (...)
-        {
-            m_pool.deallocate (static_cast<T*> (mem));
-            throw;
-        }
-        m_pool.deallocate (static_cast<T*> (mem));
+        DeallocateGuard guard (m_pool, static_cast<T*> (mem));
+        ptr->~U ();
     }
 
     /**
@@ -531,6 +524,30 @@ public:
     getPool () const { return m_pool; }
 
 private:
+    /** Deallocates memory at the end of a scope, also after an exception. */
+    class DeallocateGuard
+    {
+    public:
+        DeallocateGuard (Pool& pool, T* ptr)
+        : m_guardedPool (pool),
+          m_ptr (ptr)
+        {
+        }
+
+        // deallocate () throws if it detects an error.
+        ~DeallocateGuard () noexcept (false)
+        {
+            m_guardedPool.deallocate (m_ptr);
+        }
+
+        DeallocateGuard (const DeallocateGuard&) = delete;
+        DeallocateGuard& operator= (const DeallocateGuard&) = delete;
+
+    private:
+        Pool&   m_guardedPool;
+        T*      m_ptr;
+    };
+
     /** The start of a polymorphic object: that of its most derived type. */
     template<class U>
     static void*

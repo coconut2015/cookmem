@@ -332,6 +332,35 @@ test7 ()
     return 0;
 }
 
+// destroy () passes on the error when deallocating the memory detects
+// overwritten padding bytes.
+static int
+test8 ()
+{
+    char buffer[65536];
+    cookmem::FixedArena arena (buffer, sizeof (buffer));
+    cookmem::NoActionMemLogger logger;
+    cookmem::MemContext<cookmem::FixedArena, cookmem::NoActionMemLogger> memCtx (arena, logger, 4);
+
+    ThrowingDestructor* obj = memCtx.create<ThrowingDestructor> (false);
+    // Overwrite the first padding byte, which follows the object.
+    const std::size_t offset = static_cast<std::size_t> (
+        reinterpret_cast<std::uintptr_t> (obj) - reinterpret_cast<std::uintptr_t> (buffer));
+    buffer[offset + sizeof (ThrowingDestructor)] ^= 1;
+
+    cookmem::MemError_et error = cookmem::MEM_ERROR_GENERAL;
+    try
+    {
+        memCtx.destroy (obj);
+    }
+    catch (const cookmem::Exception& ex)
+    {
+        error = ex.getError ();
+    }
+    ASSERT_EQ (true, error == cookmem::MEM_ERROR_PADDING);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -344,6 +373,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test5 ());
         ASSERT_EQ (0, test6 ());
         ASSERT_EQ (0, test7 ());
+        ASSERT_EQ (0, test8 ());
     }
     catch (const unittest::UnitTestException& ex)
     {
