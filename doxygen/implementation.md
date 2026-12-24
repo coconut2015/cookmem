@@ -305,9 +305,11 @@ padding is on), `allocate ()` also records the requested size:
   it from the usable size.
 
 The unused space is always less than an alignment unit plus a minimum chunk
-plus the padding, so it fits in one byte.  If `getSize ()` finds a byte that
-is not positive, the chunk has been overwritten, and it throws
-cookmem::Exception with cookmem::MEM_ERROR_PADDING.
+plus the padding, so it fits in one byte.  The functions that use the size of
+an existing allocation check the byte first.  If it is smaller than the
+padding plus the byte itself, or larger than the unused space can be, it has
+been overwritten, and they fail with cookmem::MEM_ERROR_PADDING.  `print ()`
+shows such a size as invalid and continues.
 
 dlmalloc does not store the requested size; `malloc_usable_size` returns the
 usable size.
@@ -337,8 +339,9 @@ dlmalloc makes similar checks (`ok_inuse`, `ok_address`) and calls
 CookMem reports the error to `logError ()` of its logger instead.  The
 loggers of CookMem throw cookmem::Exception there, and if a custom logger
 returns, the pool throws cookmem::Exception itself.  The padding check below
-works the same way.  The exact-size check in `getSize ()` throws directly,
-since it cannot reach the logger.
+works the same way, and so does the exact-size check when memory is freed or
+resized.  `getSize ()` and `forEachAllocation ()` throw directly instead, so
+that `logError ()` can call them.
 
 ### Out-of-Bounds Padding Check
 

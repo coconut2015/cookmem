@@ -255,20 +255,42 @@ private:
             return m_prevFootSize & BIT_USED;
         }
 
+        // The number of bytes between the user memory and the end of the
+        // chunk, if the size is not exact.
+        inline size_type
+        getSizeByte () const
+        {
+            return *((const unsigned char*)(this) + getChunkSize () - 1);
+        }
+
         inline size_type
         getUserSize () const
         {
             size_type chunkSize = getChunkSize ();
             if (m_size & BIT_NOTEXACTSIZE)
             {
-                char diff = *((char*)(this) + chunkSize - 1);
-                if (diff <= 0)
-                {
-                    throw Exception (MEM_ERROR_PADDING, "Invalid padding byte value", __FILE__, __LINE__);
-                }
-                return chunkSize - CHUNK_OVERHEAD - diff;
+                return chunkSize - CHUNK_OVERHEAD - getSizeByte ();
             }
             return chunkSize - CHUNK_OVERHEAD;
+        }
+
+        /**
+         * Check the last byte of the chunk, which getUserSize () uses if the
+         * size is not exact.  A write past the end of the user memory can
+         * overwrite it.
+         *
+         * @param   minValue
+         *          the smallest valid value.
+         * @param   maxValue
+         *          the largest valid value.
+         * @return  true if the byte is valid, or not used.
+         */
+        inline bool
+        isValidUserSize (size_type minValue, size_type maxValue) const
+        {
+            return !(m_size & BIT_NOTEXACTSIZE) ||
+                   (getSizeByte () >= minValue && getSizeByte () <= maxValue &&
+                    getSizeByte () <= getChunkSize () - CHUNK_OVERHEAD);
         }
 
         inline void
@@ -318,13 +340,20 @@ private:
         }
 
         void
-        print () const
+        print (bool validUserSize) const
         {
-            printf ("-- chunk[ %p ]: size: %zu, used = %s, exact size: %zu\n",
+            printf ("-- chunk[ %p ]: size: %zu, used = %s, exact size: ",
                     static_cast<const void*> (this),
                     getChunkSize (),
-                    (isUsed () ? "true " : "false"),
-                    getUserSize ());
+                    (isUsed () ? "true " : "false"));
+            if (validUserSize)
+            {
+                printf ("%zu\n", getUserSize ());
+            }
+            else
+            {
+                printf ("invalid\n");
+            }
         }
     };
 
@@ -431,7 +460,7 @@ private:
         }
 
         void
-        print () const
+        print (const MemPool& pool) const
         {
             printf ("== segment %p, size: %zu, header: %zu, footer: %zu\n", static_cast<const void*> (this), m_size, offsetof(MemSegment, m_pad), sizeof(MemChunk));
             const MemChunk* chunk = getFirstChunk ();
@@ -440,7 +469,7 @@ private:
             {
                 if (chunk < lastChunk)
                 {
-                    chunk->print ();
+                    chunk->print (pool.hasValidUserSize (chunk));
                     chunk = chunk->getNextChunk ();
                 }
                 else
@@ -891,7 +920,7 @@ public:
         }
 
         // allocate () fails for a request too large to represent.
-        size_type oldUserSize = mem2Chunk (ptr)->getUserSize ();
+        size_type oldUserSize = checkUserSize (mem2Chunk (ptr));
         T* newPtr = allocate (newUserSize);
         if (newPtr)
         {
@@ -946,7 +975,7 @@ public:
             }
 
             // The size before, as logged; read it before setUsed () changes it.
-            size_type oldUserSize = chunk->getUserSize ();
+            size_type oldUserSize = checkUserSize (chunk);
             size_type mergedSize = chunkSize + nextChunk->getChunkSize ();
             removeChunk (nextChunk);
 
@@ -971,7 +1000,7 @@ public:
 
         // Shrink, freeing the unused tail if it is large enough, merged with
         // the next chunk if that one is free.
-        size_type oldUserSize = chunk->getUserSize ();
+        size_type oldUserSize = checkUserSize (chunk);
         size_type remainSize = chunkSize - newChunkSize;
         if (remainSize >= MIN_CHUNK_SIZE)
         {
@@ -1044,10 +1073,11 @@ public:
             }
             COOKMEM_ASSERT (chunk->isValidSize ());
             size_type chunkSize = chunk->getChunkSize ();
+            size_type checkedSize = checkUserSize (chunk);
             if (m_padding != 0)
             {
                 COOKMEM_ASSERT (chunkSize > CHUNK_OVERHEAD);
-                size_type userSize = chunk->getUserSize () + CHUNK_OVERHEAD;
+                size_type userSize = checkedSize + CHUNK_OVERHEAD;
                 COOKMEM_ASSERT (userSize < chunkSize);
 #if COOKMEM_DEBUG > 0
                 char diff = (char)(chunkSize - userSize);
@@ -1064,7 +1094,7 @@ public:
                     }
                 }
             }
-            m_logger.logDeallocation (ptr, chunk->getUserSize ());
+            m_logger.logDeallocation (ptr, checkedSize);
             chunk->clearUsed ();
 
             bool        prevChunkUsed = chunk->isPrevChunkUsed ();
@@ -1247,7 +1277,7 @@ public:
         MemChunk* chunk = mem2Chunk (ptr);
         if (chunk->isUsed ())
         {
-            return chunk->getUserSize ();
+            return getCheckedUserSize (chunk);
         }
         return 0;
     }
@@ -1281,7 +1311,7 @@ public:
             {
                 if (chunk->isUsed ())
                 {
-                    visitor (chunk2Mem (const_cast<MemChunk*> (chunk)), chunk->getUserSize ());
+                    visitor (chunk2Mem (const_cast<MemChunk*> (chunk)), getCheckedUserSize (chunk));
                     ++count;
                 }
             }
@@ -1438,7 +1468,7 @@ public:
         MemSegment* seg = m_segList;
         while (seg)
         {
-            seg->print ();
+            seg->print (*this);
             seg = seg->getNext ();
         }
     }
@@ -2261,6 +2291,50 @@ private:
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
+
+    /**
+     * Check that the byte that stores the user size of a chunk was not
+     * overwritten.
+     */
+    inline bool
+    hasValidUserSize (const MemChunk* chunk) const
+    {
+        // The byte counts itself and the padding, the bytes that round the
+        // chunk size up, and a remainder too small for a chunk of its own.
+        const size_type minValue = static_cast<size_type> (m_padding) + 1;
+        const size_type roundedValue = m_padding + ALLOCATION_ALIGNMENT;
+        const size_type maxValue = (roundedValue < MIN_REQUEST ? static_cast<size_type> (MIN_REQUEST) : roundedValue) +
+                                   MIN_CHUNK_SIZE - ALLOCATION_ALIGNMENT;
+        return chunk->isValidUserSize (minValue, maxValue);
+    }
+
+    /**
+     * Get the user size of a chunk that is about to be freed or resized.  An
+     * overwritten size is reported to the logger.
+     */
+    inline size_type
+    checkUserSize (MemChunk* chunk)
+    {
+        if (!hasValidUserSize (chunk))
+        {
+            reportError (chunk2Mem (chunk), MEM_ERROR_PADDING, "padding byte got modified.", __FILE__, __LINE__);
+        }
+        return chunk->getUserSize ();
+    }
+
+    /**
+     * Get the user size of a chunk for a query.  An overwritten size is not
+     * reported to the logger, since logError () can make queries itself.
+     */
+    inline size_type
+    getCheckedUserSize (const MemChunk* chunk) const
+    {
+        if (!hasValidUserSize (chunk))
+        {
+            throw Exception (MEM_ERROR_PADDING, "Invalid padding byte value", __FILE__, __LINE__);
+        }
+        return chunk->getUserSize ();
+    }
 
     inline T*
     getUserPointer (MemChunk* chunk, MemAllocType_et allocType)
