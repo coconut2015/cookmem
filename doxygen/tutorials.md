@@ -155,12 +155,11 @@ when the exact size is stored (see \ref querying "Querying Pointer
 Information"), and otherwise the requested sizes rounded up to the
 alignment.
 
-`releaseAll ()` and destroying the context free all remaining allocations, so
-cookmem::StatsLogger then counts everything as freed.  Use a separate
-cookmem::StatsLogger for each context, since this includes the allocations of
-other contexts that use the same logger.  Your own logger needs a
-`logReleaseAll ()` function, which is called at that point (see
-cookmem::MemLogger).
+`releaseAll ()` and destroying the context free all remaining allocations, and
+cookmem::StatsLogger counts them as freed.  Use a separate
+cookmem::StatsLogger for each context: if contexts share one, these
+allocations still count as allocated until none of the contexts has any
+memory segments.
 
 \include example_StatsLogger.cpp
 

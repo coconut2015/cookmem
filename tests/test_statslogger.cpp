@@ -161,7 +161,33 @@ testReleaseAll ()
             return 5;
         }
     }
-    return allFreed (logger.getStats ()) ? 0 : 6;
+    if (!allFreed (logger.getStats ()))
+    {
+        return 6;
+    }
+
+    // Contexts that share a logger: releasing one must not remove what the
+    // other still has allocated.
+    {
+        typedef cookmem::MemContext<cookmem::MmapArena, cookmem::StatsLogger> SharedContext;
+        SharedContext kept (arena, logger);
+        SharedContext released (arena, logger);
+        void* ptr = kept.allocate (1000);
+        const std::size_t keptSize = kept.getSize (ptr);
+        released.allocate (500);
+        released.releaseAll ();
+        if (logger.getStats ().getCurrentAllocated () < keptSize)
+        {
+            return 7;
+        }
+        kept.deallocate (ptr);
+        kept.releaseAll ();
+        if (!allFreed (logger.getStats ()))
+        {
+            return 8;
+        }
+    }
+    return 0;
 }
 
 /** Only counts large allocations. */
@@ -188,8 +214,8 @@ public:
 };
 
 /**
- * A subclass that does not count every allocation inherits logReleaseAll (),
- * which must not remove what was never counted.
+ * For a subclass that does not count every allocation, releaseAll () must not
+ * remove what was never counted.
  */
 static int
 testStatsSubclass ()
@@ -208,41 +234,6 @@ testStatsSubclass ()
     return allFreed (stats) && stats.getNumAllocations () == 1 ? 0 : 2;
 }
 
-/** Counts the calls of logReleaseAll (). */
-class ReleaseLogger : public cookmem::NoActionMemLogger
-{
-public:
-    void
-    logReleaseAll ()
-    {
-        ++m_numCalls;
-    }
-
-    int m_numCalls = 0;
-};
-
-/** logReleaseAll () is called by releaseAll () and by the destructor. */
-static int
-testReleaseLogger ()
-{
-    cookmem::MmapArena arena;
-    ReleaseLogger logger;
-    {
-        cookmem::MemContext<cookmem::MmapArena, ReleaseLogger> memCtx (arena, logger);
-        memCtx.deallocate (memCtx.allocate (10));
-        if (logger.m_numCalls != 0)
-        {
-            return 1;
-        }
-        memCtx.releaseAll ();
-        if (logger.m_numCalls != 1)
-        {
-            return 2;
-        }
-    }
-    return logger.m_numCalls == 2 ? 0 : 3;
-}
-
 int
 main ()
 {
@@ -251,7 +242,7 @@ main ()
         return 4;
     }
 
-    if (testReleaseAll () != 0 || testStatsSubclass () != 0 || testReleaseLogger () != 0)
+    if (testReleaseAll () != 0 || testStatsSubclass () != 0)
     {
         return 5;
     }

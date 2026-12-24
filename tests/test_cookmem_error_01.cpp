@@ -184,7 +184,6 @@ struct RecordingLogger
     void logAllocation (void*, std::size_t, cookmem::MemAllocType_et) { }
     void logReallocation (void*, std::size_t, std::size_t) { }
     void logDeallocation (void*, std::size_t) { }
-    void logReleaseAll () { }
 
     void
     logError (void* userPtr, cookmem::MemError_et err, const char* msg,

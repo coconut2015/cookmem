@@ -644,7 +644,6 @@ public:
      */
     ~MemPool()
     {
-        m_logger.logReleaseAll ();
         MemSegment* seg = m_segList;
         while (seg)
         {
@@ -1288,7 +1287,6 @@ public:
     void
     releaseAll ()
     {
-        m_logger.logReleaseAll ();
         MemSegment* seg = m_segList;
         while (seg)
         {

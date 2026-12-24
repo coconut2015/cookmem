@@ -131,16 +131,6 @@ public:
     logDeallocation (void* userPtr, std::size_t userSize) = 0;
 
     /**
-     * Log that a memory pool frees all of its remaining allocations at once,
-     * in releaseAll () or because the pool is destroyed.  logDeallocation ()
-     * is not called for them.  It is called even if nothing is allocated.
-     *
-     * It must not throw, since the destructor of the pool calls it.
-     */
-    virtual void
-    logReleaseAll () = 0;
-
-    /**
      * Log an error that the memory pool detected: a double free
      * (MEM_ERROR_DOUBLE_FREE), overwritten padding bytes (MEM_ERROR_PADDING),
      * or an invalid padding size when the pool is created
@@ -196,9 +186,6 @@ public:
 
     /** Does nothing.  See MemLogger::logDeallocation(). */
     inline void logDeallocation (void*, std::size_t) { }
-
-    /** Does nothing.  See MemLogger::logReleaseAll(). */
-    inline void logReleaseAll () { }
 
     /**
      * Report a memory error by throwing an exception.
@@ -383,9 +370,12 @@ private:
 /**
  * A MemLogger that tracks allocation and segment usage statistics.
  *
- * Use a separate StatsLogger for each memory context.  releaseAll () and
- * destroying a context count all allocations as freed, including those of
- * other contexts that use the same logger.
+ * Use a separate StatsLogger for each memory context.  If contexts share one,
+ * allocations freed by releaseAll () or by destroying a context still count
+ * as allocated until none of the contexts has any segments.
+ *
+ * A subclass that overrides logGetSegment () or logFreeSegment () must pass
+ * every call on, since nothing counts as allocated without segments.
  *
  * This class implements the interface of MemLogger without explicitly
  * inheriting from it.  This is to avoid the overhead of virtual function
@@ -438,6 +428,16 @@ public:
         m_stats.setTotalFreeSegmentSize (m_stats.getTotalFreeSegmentSize () + segmentSize);
         m_stats.setCurrentSegments (m_stats.getCurrentSegments () - 1);
         m_stats.setCurrentSegmentSize (m_stats.getCurrentSegmentSize () - segmentSize);
+
+        if (m_stats.getCurrentSegments () == 0)
+        {
+            // Without segments, nothing is allocated.  releaseAll () and
+            // destroying a context free the segments without logging the
+            // deallocation of what is still allocated in them.
+            m_stats.setNumDeallocations (m_stats.getNumAllocations ());
+            m_stats.setTotalDeallocated (m_stats.getTotalDeallocated () + m_stats.getCurrentAllocated ());
+            m_stats.setCurrentAllocated (0);
+        }
     }
 
     /** @copydoc MemLogger::logAllocation */
@@ -492,18 +492,6 @@ public:
             m_stats.setTotalDeallocated (m_stats.getTotalDeallocated () + userSize);
             m_stats.setCurrentAllocated (m_stats.getCurrentAllocated () - userSize);
         }
-    }
-
-    /**
-     * Count all allocations as freed, so that nothing is allocated.  See
-     * MemLogger::logReleaseAll().
-     */
-    void
-    logReleaseAll ()
-    {
-        m_stats.setNumDeallocations (m_stats.getNumAllocations ());
-        m_stats.setTotalDeallocated (m_stats.getTotalDeallocated () + m_stats.getCurrentAllocated ());
-        m_stats.setCurrentAllocated (0);
     }
 
     /** @copydoc NoActionMemLogger::logError */
