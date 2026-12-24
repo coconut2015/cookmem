@@ -74,7 +74,7 @@ and constructs it, like `new`.  The memory is aligned to `alignof (T)`.
 Unlike `allocate ()`, it throws `std::bad_alloc` when the memory cannot be
 allocated.  `destroy (ptr)` calls the destructor and frees the memory, like
 `delete`, and works through a base class pointer when the destructor is
-virtual.
+virtual.  If the destructor throws, the memory is still freed.
 
 Objects that own nothing but memory from the context do not need to be
 destroyed one by one: `releaseAll ()`, or destroying the context, frees them

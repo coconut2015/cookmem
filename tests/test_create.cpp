@@ -72,6 +72,48 @@ struct Throwing
     char m_data[100];
 };
 
+struct ThrowingDestructor
+{
+    explicit ThrowingDestructor (bool doThrow) : m_doThrow (doThrow) {}
+
+    ~ThrowingDestructor () noexcept (false)
+    {
+        if (m_doThrow)
+        {
+            throw std::runtime_error ("destructor");
+        }
+    }
+
+    bool m_doThrow;
+    char m_data[100];
+};
+
+struct ThrowingBaseA
+{
+    virtual ~ThrowingBaseA () noexcept (false) {}
+    int m_a = 1;
+};
+
+struct ThrowingBaseB
+{
+    virtual ~ThrowingBaseB () noexcept (false) {}
+    int m_b = 2;
+};
+
+struct ThrowingDerived : public ThrowingBaseA, public ThrowingBaseB
+{
+    ~ThrowingDerived () noexcept (false)
+    {
+        if (m_value != 0)
+        {
+            throw m_value;
+        }
+    }
+
+    int  m_value = 42;
+    char m_data[50];
+};
+
 struct BaseA
 {
     virtual ~BaseA () { --g_liveObjects; }
@@ -244,6 +286,52 @@ test6 ()
     return 0;
 }
 
+// When the destructor throws, the memory is still freed and the exception is
+// passed on, like delete.
+static int
+test7 ()
+{
+    cookmem::SimpleMemContext<> memCtx;
+
+    ThrowingDestructor* quiet = memCtx.create<ThrowingDestructor> (false);
+    ThrowingDestructor* loud = memCtx.create<ThrowingDestructor> (true);
+    ASSERT_EQ (2u, countAllocations (memCtx));
+
+    bool thrown = false;
+    try
+    {
+        memCtx.destroy (loud);
+    }
+    catch (std::runtime_error&)
+    {
+        thrown = true;
+    }
+    ASSERT_EQ (true, thrown);
+    ASSERT_EQ (1u, countAllocations (memCtx));
+    ASSERT_EQ (true, memCtx.contains (quiet, true));
+
+    // Also through a base class pointer that points inside the object.
+    ThrowingDerived* derived = memCtx.create<ThrowingDerived> ();
+    ThrowingBaseB* base = derived;
+    ASSERT_NE (static_cast<void*> (base), static_cast<void*> (derived));
+    int value = 0;
+    try
+    {
+        memCtx.destroy (base);
+    }
+    catch (int e)
+    {
+        value = e;
+    }
+    ASSERT_EQ (42, value);
+    ASSERT_EQ (1u, countAllocations (memCtx));
+
+    memCtx.destroy (quiet);
+    ASSERT_EQ (0u, countAllocations (memCtx));
+    memCtx.validate ();
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -255,6 +343,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test4 ());
         ASSERT_EQ (0, test5 ());
         ASSERT_EQ (0, test6 ());
+        ASSERT_EQ (0, test7 ());
     }
     catch (const unittest::UnitTestException& ex)
     {

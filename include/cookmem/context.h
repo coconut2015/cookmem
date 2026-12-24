@@ -223,7 +223,9 @@ public:
 
     /**
      * Destroy an object created by create (), like delete: call its
-     * destructor, then deallocate its memory.
+     * destructor, then deallocate its memory.  If the destructor throws, the
+     * memory is still deallocated and the exception is passed on, unless the
+     * deallocation itself reports an error, which is thrown instead.
      *
      * A pointer to a polymorphic base class works, as with delete, when the
      * destructor is virtual.
@@ -242,7 +244,15 @@ public:
         // Find the start of the allocation before the destructor runs: with
         // multiple inheritance, a base class pointer can point inside it.
         void* mem = getObjectStart (ptr, std::is_polymorphic<U> ());
-        ptr->~U ();
+        try
+        {
+            ptr->~U ();
+        }
+        catch (...)
+        {
+            m_pool.deallocate (static_cast<T*> (mem));
+            throw;
+        }
         m_pool.deallocate (static_cast<T*> (mem));
     }
 
