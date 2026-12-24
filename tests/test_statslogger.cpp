@@ -99,12 +99,152 @@ testContextSizes (bool storingExactSize)
     return statsMatch (memCtx, ptrs) ? 0 : 7;
 }
 
+/** Check that every allocation counted is also counted as freed. */
+static bool
+allFreed (const cookmem::MemStatistics& stats)
+{
+    return stats.getCurrentAllocated () == 0 &&
+           stats.getTotalAllocated () == stats.getTotalDeallocated () &&
+           stats.getNumAllocations () == stats.getNumDeallocations ();
+}
+
+/**
+ * releaseAll () and destroying the context free every allocation at once, so
+ * nothing counts as allocated afterwards.
+ */
+static int
+testReleaseAll ()
+{
+    {
+        StatsContext memCtx;
+        const cookmem::MemStatistics& stats = memCtx.getLogger ().getStats ();
+        for (int i = 0; i < 3; ++i)
+        {
+            memCtx.deallocate (memCtx.allocate (1000));
+            memCtx.allocate (2000);
+            memCtx.allocateAligned (3000, 256);
+            if (allFreed (stats))
+            {
+                return 1;
+            }
+            memCtx.releaseAll ();
+            if (!allFreed (stats))
+            {
+                return 2;
+            }
+        }
+        if (stats.getNumAllocations () != 9 || stats.getPeakAllocated () < 5000)
+        {
+            return 3;
+        }
+
+        // Statistics that were reset while memory was allocated.
+        memCtx.allocate (1000);
+        memCtx.getLogger ().getStats () = cookmem::MemStatistics ();
+        memCtx.releaseAll ();
+        if (!allFreed (stats))
+        {
+            return 4;
+        }
+    }
+
+    // One logger for two contexts, one after the other.
+    cookmem::MmapArena arena;
+    cookmem::StatsLogger logger;
+    for (std::size_t i = 1; i <= 2; ++i)
+    {
+        cookmem::MemContext<cookmem::MmapArena, cookmem::StatsLogger> memCtx (arena, logger);
+        void* ptr = memCtx.allocate (1000);
+        if (logger.getStats ().getCurrentAllocated () != memCtx.getSize (ptr) ||
+            logger.getStats ().getNumAllocations () != i)
+        {
+            return 5;
+        }
+    }
+    if (!allFreed (logger.getStats ()))
+    {
+        return 6;
+    }
+
+    // Contexts that share a logger: releasing one must not remove what the
+    // other still has allocated.
+    {
+        typedef cookmem::MemContext<cookmem::MmapArena, cookmem::StatsLogger> SharedContext;
+        SharedContext kept (arena, logger);
+        SharedContext released (arena, logger);
+        void* ptr = kept.allocate (1000);
+        const std::size_t keptSize = kept.getSize (ptr);
+        released.allocate (500);
+        released.releaseAll ();
+        if (logger.getStats ().getCurrentAllocated () < keptSize)
+        {
+            return 7;
+        }
+        kept.deallocate (ptr);
+        kept.releaseAll ();
+        if (!allFreed (logger.getStats ()))
+        {
+            return 8;
+        }
+    }
+    return 0;
+}
+
+/** Only counts large allocations. */
+class LargeStatsLogger : public cookmem::StatsLogger
+{
+public:
+    void
+    logAllocation (void* userPtr, std::size_t userSize, cookmem::MemAllocType_et allocType)
+    {
+        if (userSize >= 1000)
+        {
+            cookmem::StatsLogger::logAllocation (userPtr, userSize, allocType);
+        }
+    }
+
+    void
+    logDeallocation (void* userPtr, std::size_t userSize)
+    {
+        if (userSize >= 1000)
+        {
+            cookmem::StatsLogger::logDeallocation (userPtr, userSize);
+        }
+    }
+};
+
+/**
+ * For a subclass that does not count every allocation, releaseAll () must not
+ * remove what was never counted.
+ */
+static int
+testStatsSubclass ()
+{
+    cookmem::SimpleMemContext<cookmem::MmapArena, LargeStatsLogger> memCtx;
+    const cookmem::MemStatistics& stats = memCtx.getLogger ().getStats ();
+    memCtx.allocate (100);
+    memCtx.releaseAll ();
+    if (!allFreed (stats) || stats.getNumAllocations () != 0)
+    {
+        return 1;
+    }
+    memCtx.allocate (100);
+    memCtx.allocate (5000);
+    memCtx.releaseAll ();
+    return allFreed (stats) && stats.getNumAllocations () == 1 ? 0 : 2;
+}
+
 int
 main ()
 {
     if (testContextSizes (false) != 0 || testContextSizes (true) != 0)
     {
         return 4;
+    }
+
+    if (testReleaseAll () != 0 || testStatsSubclass () != 0)
+    {
+        return 5;
     }
 
     cookmem::StatsLogger logger;

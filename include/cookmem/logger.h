@@ -245,7 +245,10 @@ public:
     {
         return m_numAllocationsByType[allocType];
     }
-    /** Get the number of deallocation events. */
+    /**
+     * Get the number of allocations freed, including those freed at once by
+     * releaseAll () or by destroying the memory context.
+     */
     std::size_t getNumDeallocations () const { return m_numDeallocations; }
     /** Get the number of acquired memory segments. */
     std::size_t getNumGetSegments () const { return m_numGetSegments; }
@@ -367,6 +370,13 @@ private:
 /**
  * A MemLogger that tracks allocation and segment usage statistics.
  *
+ * Use a separate StatsLogger for each memory context.  If contexts share one,
+ * allocations freed by releaseAll () or by destroying a context still count
+ * as allocated until none of the contexts has any segments.
+ *
+ * A subclass that overrides logGetSegment () or logFreeSegment () must pass
+ * every call on, since nothing counts as allocated without segments.
+ *
  * This class implements the interface of MemLogger without explicitly
  * inheriting from it.  This is to avoid the overhead of virtual function
  * calls and allows inlining of the functions.
@@ -418,6 +428,16 @@ public:
         m_stats.setTotalFreeSegmentSize (m_stats.getTotalFreeSegmentSize () + segmentSize);
         m_stats.setCurrentSegments (m_stats.getCurrentSegments () - 1);
         m_stats.setCurrentSegmentSize (m_stats.getCurrentSegmentSize () - segmentSize);
+
+        if (m_stats.getCurrentSegments () == 0)
+        {
+            // Without segments, nothing is allocated.  releaseAll () and
+            // destroying a context free the segments without logging the
+            // deallocation of what is still allocated in them.
+            m_stats.setNumDeallocations (m_stats.getNumAllocations ());
+            m_stats.setTotalDeallocated (m_stats.getTotalDeallocated () + m_stats.getCurrentAllocated ());
+            m_stats.setCurrentAllocated (0);
+        }
     }
 
     /** @copydoc MemLogger::logAllocation */
