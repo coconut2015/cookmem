@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <type_traits>
 
 #include <cookmem.h>
 #include "unittest.h"
@@ -262,6 +263,22 @@ test6 ()
     return 0;
 }
 
+/**
+ * A pool owns its segments, so it cannot be copied: both copies would release
+ * them.
+ */
+static int
+test7 ()
+{
+    typedef cookmem::MemPool<cookmem::MmapArena, cookmem::NoActionMemLogger> Pool;
+    ASSERT_EQ (false, std::is_copy_constructible<Pool>::value);
+    ASSERT_EQ (false, (std::is_constructible<Pool, Pool&>::value));
+    ASSERT_EQ (false, std::is_move_constructible<Pool>::value);
+    ASSERT_EQ (false, std::is_copy_assignable<Pool>::value);
+    ASSERT_EQ (false, std::is_move_assignable<Pool>::value);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -273,6 +290,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test4 ());
         ASSERT_EQ (0, test5 ());
         ASSERT_EQ (0, test6 ());
+        ASSERT_EQ (0, test7 ());
     }
     catch (const unittest::UnitTestException& ex)
     {

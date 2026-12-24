@@ -656,6 +656,14 @@ public:
     }
 
     /**
+     * A pool owns its segments, so it cannot be copied or moved.  Use a
+     * reference or a pointer to it instead.
+     */
+    MemPool (const MemPool&) = delete;
+    /** A pool cannot be copied or moved. */
+    MemPool& operator= (const MemPool&) = delete;
+
+    /**
      * Set the maximum memory footprint limit.  Allocations that would need
      * new memory segments beyond this limit fail and return nullptr.
      *
