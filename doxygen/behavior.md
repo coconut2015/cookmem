@@ -33,8 +33,11 @@ expects, and so does `create ()` of a memory context.
 * Assertions (cookmem::MEM_ERROR_ASSERT) are checked only when `COOKMEM_DEBUG`
   is defined to a non-zero value.  CookMem's own Debug builds of its tests
   and examples define it; your code needs to define it to enable the checks.
-* Once an exception is thrown, the memory context is in a bad state.  Do not
-  use it again.
+* Once one of these errors is reported, the memory context is in a bad state.
+  Do not use it again.  These exceptions do not affect the context:
+  `std::bad_alloc` because there is not enough memory, and exceptions that the
+  constructor or the destructor of an object throws in `create ()` or
+  `destroy ()`.
 
 ### Pointer Ownership
 
