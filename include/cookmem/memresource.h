@@ -80,6 +80,15 @@ public:
     {
     }
 
+    /** Copy constructor.  The copy uses the same memory context. */
+    MemResource (const MemResource&) = default;
+
+    /**
+     * A resource cannot be assigned, since the memory allocated from it must
+     * be freed in the context that it came from.
+     */
+    MemResource& operator= (const MemResource&) = delete;
+
     /**
      * Get the memory context.
      *
