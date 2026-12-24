@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 
 #include <cookmem.h>
@@ -177,6 +178,53 @@ test5 ()
     return 0;
 }
 
+/** contains () at both ends of a segment. */
+static int
+testContainsBounds ()
+{
+    // The segment is in the middle of the memory.  If the memory around it is
+    // read as a chunk, it looks like one that is in use.
+    const std::size_t segSize = 4096;
+    alignas (cookmem::ALLOCATION_ALIGNMENT) char memory[256 + segSize + 256];
+    memset (memory, 0xff, sizeof (memory));
+    char* start = memory + 256;
+    char* end = start + segSize;
+
+    cookmem::FixedArena arena (start, segSize);
+    cookmem::NoActionMemLogger logger;
+    cookmem::MemContext<cookmem::FixedArena, cookmem::NoActionMemLogger> memCtx (arena, logger);
+    void* first = memCtx.allocate (100);
+    ASSERT_NE (nullptr, first);
+    ASSERT_EQ (segSize, memCtx.getFootprint ());
+
+    ASSERT_EQ (false, memCtx.contains (start - 1));
+    ASSERT_EQ (true, memCtx.contains (start));
+    ASSERT_EQ (true, memCtx.contains (end - 1));
+    ASSERT_EQ (false, memCtx.contains (end));
+
+    // Only allocations are in use, not the start of the segment.
+    ASSERT_EQ (false, memCtx.contains (start, true));
+    ASSERT_EQ (true, memCtx.contains (first, true));
+    ASSERT_EQ (false, memCtx.contains (end, true));
+
+    // The last allocation in the segment.
+    std::size_t size = segSize;
+    void* last = nullptr;
+    while (last == nullptr)
+    {
+        size -= cookmem::ALLOCATION_ALIGNMENT;
+        last = memCtx.allocate (size);
+    }
+    ASSERT_EQ (true, memCtx.contains (last, true));
+
+    // The fence is right after it, and is not an allocation, whatever the
+    // user writes to the memory in front of the fence.
+    memset (last, 0xff, size);
+    ASSERT_EQ (true, memCtx.contains (static_cast<char*> (last) + size));
+    ASSERT_EQ (false, memCtx.contains (static_cast<char*> (last) + size, true));
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -187,6 +235,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test3 ());
         ASSERT_EQ (0, test4 ());
         ASSERT_EQ (0, test5 ());
+        ASSERT_EQ (0, testContainsBounds ());
     }
     catch (const unittest::UnitTestException& ex)
     {

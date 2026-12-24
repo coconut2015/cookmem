@@ -1146,10 +1146,17 @@ public:
         while (seg)
         {
             if (reinterpret_cast<char*>(ptr) >= reinterpret_cast<char*>(seg) &&
-                reinterpret_cast<char*>(ptr) <= (reinterpret_cast<char*>(seg) + seg->getSize ()))
+                reinterpret_cast<char*>(ptr) < (reinterpret_cast<char*>(seg) + seg->getSize ()))
             {
                 if (checkUsed)
                 {
+                    // The segment has a header before the first chunk, and
+                    // a fence after the last one.
+                    if (ptr < chunk2Mem (seg->getFirstChunk ()) ||
+                        reinterpret_cast<char*>(ptr) >= reinterpret_cast<char*>(seg->getPastLastChunk ()))
+                    {
+                        return false;
+                    }
                     MemChunk* chunk = mem2Chunk (ptr);
                     return chunk->isUsed ();
                 }
