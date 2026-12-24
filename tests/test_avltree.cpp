@@ -15,6 +15,7 @@
  */
 #include <iostream>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 
@@ -389,6 +390,111 @@ test7 ()
     return 0;
 }
 
+/**
+ * Get a child of a node in the tree.  The words of the node are: reserved,
+ * size, left, right, next and height.
+ *
+ * @param   index
+ *          2 for the left child and 3 for the right child.
+ */
+static const Node*
+getChild (const Node* node, int index)
+{
+    const Node* child;
+    memcpy (&child, &node->dummy[index], sizeof (child));
+    return child;
+}
+
+/**
+ * Get the height of a tree.
+ *
+ * @param   balanced
+ *          set to false if the heights of the two children of a node differ
+ *          by more than 1.
+ */
+static int
+getTreeHeight (const Node* node, bool& balanced)
+{
+    if (node == nullptr)
+    {
+        return 0;
+    }
+    int left = getTreeHeight (getChild (node, 2), balanced);
+    int right = getTreeHeight (getChild (node, 3), balanced);
+    if (left - right > 1 || right - left > 1)
+    {
+        balanced = false;
+    }
+    return 1 + (left > right ? left : right);
+}
+
+/** Check that a tree that has only the given nodes, without lists, is balanced. */
+static bool
+isBalanced (const std::set<const Node*>& nodes)
+{
+    std::set<const Node*> roots (nodes);
+    for (const Node* node : nodes)
+    {
+        roots.erase (getChild (node, 2));
+        roots.erase (getChild (node, 3));
+    }
+    ASSERT_EQ (nodes.empty () ? 0u : 1u, roots.size ());
+    bool balanced = true;
+    if (!roots.empty ())
+    {
+        getTreeHeight (*roots.begin (), balanced);
+    }
+    return balanced;
+}
+
+/** The tree stays balanced when nodes are removed. */
+static int
+test8 ()
+{
+    // The removed node, 272, is replaced with its only child.
+    {
+        const std::size_t sizes[] = { 304, 272, 336, 256, 320, 352, 368 };
+        Node nodes[7];
+        std::set<const Node*> present;
+        cookmem::PtrAVLTree tree;
+        for (int i = 0; i < 7; ++i)
+        {
+            tree.add (&nodes[i], sizes[i]);
+            present.insert (&nodes[i]);
+        }
+        ASSERT_EQ (true, isBalanced (present));
+        tree.remove (&nodes[1]);
+        present.erase (&nodes[1]);
+        ASSERT_EQ (true, isBalanced (present));
+    }
+
+    // Random additions and removals of nodes with different sizes.
+    const int count = 64;
+    for (unsigned int seed = 1; seed <= 20; ++seed)
+    {
+        Node nodes[count];
+        std::set<const Node*> present;
+        cookmem::PtrAVLTree tree;
+        unsigned int random = seed;
+        for (int step = 0; step < 1000; ++step)
+        {
+            random = random * 1103515245u + 12345u;
+            Node* node = &nodes[(random >> 16) % count];
+            if (present.erase (node) != 0)
+            {
+                tree.remove (node);
+            }
+            else
+            {
+                tree.add (node, static_cast<std::size_t> (node - nodes) + 1);
+                present.insert (node);
+            }
+            ASSERT_EQ (true, isBalanced (present));
+        }
+    }
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -401,6 +507,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test5 ());
         ASSERT_EQ (0, test6 ());
         ASSERT_EQ (0, test7 ());
+        ASSERT_EQ (0, test8 ());
     }
     catch (const unittest::UnitTestException& ex)
     {

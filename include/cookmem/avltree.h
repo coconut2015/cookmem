@@ -691,6 +691,9 @@ private:
 
         setParent (newRoot, stack[depth - 1]);
 
+        // balance () stops at a node whose height did not change, so start
+        // with the height that this subtree had before the removal.
+        newRoot->height = root->height;
         stack[depth] = newRoot;
         newRoot = balance (stack, static_cast<std::int16_t> (depth + 1));
 
