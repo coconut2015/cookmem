@@ -18,6 +18,8 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <type_traits>
+#include <utility>
 
 #include "exception.h"
 
@@ -129,6 +131,27 @@ public:
      */
     virtual void
     logDeallocation (void* userPtr, std::size_t userSize) = 0;
+
+    /**
+     * Log that all remaining allocations of a memory pool are freed at once,
+     * by releaseAll () or because the pool is destroyed.  logDeallocation ()
+     * is not called for them.  This is not called if nothing is allocated.
+     *
+     * This function is optional: a logger that does not inherit from
+     * MemLogger does not need to have it.  It must not throw, since the
+     * destructor of the pool calls it.
+     *
+     * @param   numAllocations
+     *          the number of allocations freed.
+     * @param   userSize
+     *          the total size of these allocations, as they were logged.
+     */
+    virtual void
+    logReleaseAll (std::size_t numAllocations, std::size_t userSize)
+    {
+        (void) numAllocations;
+        (void) userSize;
+    }
 
     /**
      * Log an error that the memory pool detected: a double free
@@ -245,7 +268,10 @@ public:
     {
         return m_numAllocationsByType[allocType];
     }
-    /** Get the number of deallocation events. */
+    /**
+     * Get the number of allocations freed, including those freed at once by
+     * releaseAll () or by destroying the memory context.
+     */
     std::size_t getNumDeallocations () const { return m_numDeallocations; }
     /** Get the number of acquired memory segments. */
     std::size_t getNumGetSegments () const { return m_numGetSegments; }
@@ -474,6 +500,15 @@ public:
         }
     }
 
+    /** @copydoc MemLogger::logReleaseAll */
+    void
+    logReleaseAll (std::size_t numAllocations, std::size_t userSize)
+    {
+        m_stats.setNumDeallocations (m_stats.getNumDeallocations () + numAllocations);
+        m_stats.setTotalDeallocated (m_stats.getTotalDeallocated () + userSize);
+        m_stats.setCurrentAllocated (m_stats.getCurrentAllocated () - userSize);
+    }
+
     /** @copydoc NoActionMemLogger::logError */
     void
     logError (void*,
@@ -502,6 +537,83 @@ public:
 private:
     MemStatistics m_stats;
 };
+
+/// @cond INTERNAL
+// Whether a logger has the optional function logReleaseAll ().
+template<class Logger>
+struct HasLogReleaseAll
+{
+private:
+    template<class L>
+    static auto
+    check (int) -> decltype (std::declval<L&> ().logReleaseAll (std::declval<std::size_t&> (), std::declval<std::size_t&> ()), std::true_type ());
+
+    template<class L>
+    static std::false_type
+    check (long);
+
+public:
+    static const bool value = decltype (check<Logger> (0))::value;
+};
+
+// Tracks the allocations of a memory pool for logReleaseAll ().  It does
+// nothing for loggers that do not have that function.
+template<class Logger, bool = HasLogReleaseAll<Logger>::value>
+class LiveAllocations
+{
+public:
+    void add (std::size_t) { }
+    void resize (std::size_t, std::size_t) { }
+    void remove (std::size_t) { }
+    void releaseAll (Logger&) { }
+};
+
+template<class Logger>
+class LiveAllocations<Logger, true>
+{
+public:
+    LiveAllocations ()
+    : m_count (0),
+      m_size (0)
+    {
+    }
+
+    void
+    add (std::size_t size)
+    {
+        ++m_count;
+        m_size += size;
+    }
+
+    void
+    resize (std::size_t oldSize, std::size_t newSize)
+    {
+        m_size = m_size - oldSize + newSize;
+    }
+
+    void
+    remove (std::size_t size)
+    {
+        --m_count;
+        m_size -= size;
+    }
+
+    void
+    releaseAll (Logger& logger)
+    {
+        if (m_count != 0)
+        {
+            logger.logReleaseAll (m_count, m_size);
+        }
+        m_count = 0;
+        m_size = 0;
+    }
+
+private:
+    std::size_t m_count;
+    std::size_t m_size;
+};
+/// @endcond
 
 }   // namespace cookmem
 

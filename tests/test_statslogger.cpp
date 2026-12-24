@@ -99,12 +99,136 @@ testContextSizes (bool storingExactSize)
     return statsMatch (memCtx, ptrs) ? 0 : 7;
 }
 
+/**
+ * releaseAll () and destroying the context free every allocation at once, so
+ * they no longer count as allocated.  Contexts that share a logger only
+ * remove their own allocations.
+ */
+static int
+testBulkRelease ()
+{
+    typedef cookmem::MemContext<cookmem::MmapArena, cookmem::StatsLogger> SharedContext;
+    cookmem::MmapArena arena;
+    cookmem::StatsLogger logger;
+    const cookmem::MemStatistics& stats = logger.getStats ();
+
+    SharedContext memCtx (arena, logger);
+    void* kept = memCtx.allocate (500);
+    const std::size_t keptSize = memCtx.getSize (kept);
+    {
+        SharedContext other (arena, logger);
+        void* ptr = other.allocate (1000);
+        other.allocate (2000);
+        other.allocateAligned (3000, 256);
+        other.deallocate (ptr);
+        // Reallocations in place change the bytes to remove.
+        ptr = other.allocate (100);
+        if (!other.resizeInPlace (ptr, 400) || !other.resizeInPlace (ptr, 200))
+        {
+            return 1;
+        }
+
+        other.releaseAll ();
+        if (stats.getCurrentAllocated () != keptSize ||
+            stats.getTotalAllocated () - stats.getTotalDeallocated () != keptSize ||
+            stats.getNumAllocations () - stats.getNumDeallocations () != 1)
+        {
+            return 2;
+        }
+
+        // Nothing is left to remove the second time.
+        other.releaseAll ();
+        if (stats.getCurrentAllocated () != keptSize ||
+            stats.getNumAllocations () - stats.getNumDeallocations () != 1)
+        {
+            return 3;
+        }
+
+        // The context can be used again, and its destructor counts too.
+        ptr = other.allocate (700);
+        if (stats.getCurrentAllocated () != keptSize + other.getSize (ptr))
+        {
+            return 4;
+        }
+    }
+    if (stats.getCurrentAllocated () != keptSize ||
+        stats.getNumAllocations () - stats.getNumDeallocations () != 1)
+    {
+        return 5;
+    }
+    memCtx.deallocate (kept);
+    return stats.getCurrentAllocated () == 0 ? 0 : 6;
+}
+
+/** A logger that only adds the optional logReleaseAll (). */
+class ReleaseLogger : public cookmem::NoActionMemLogger
+{
+public:
+    void
+    logReleaseAll (std::size_t numAllocations, std::size_t userSize)
+    {
+        ++m_numCalls;
+        m_numAllocations = numAllocations;
+        m_userSize = userSize;
+    }
+
+    int         m_numCalls = 0;
+    std::size_t m_numAllocations = 0;
+    std::size_t m_userSize = 0;
+};
+
+/**
+ * logReleaseAll () is called once for the allocations in use, even if their
+ * size is 0, and not at all if there are none.
+ */
+static int
+testReleaseLogger ()
+{
+    cookmem::MmapArena arena;
+    ReleaseLogger logger;
+    {
+        cookmem::MemContext<cookmem::MmapArena, ReleaseLogger> memCtx (arena, logger);
+        memCtx.setStoringExactSize (true);
+        memCtx.releaseAll ();
+        memCtx.deallocate (memCtx.allocate (10));
+        memCtx.releaseAll ();
+        if (logger.m_numCalls != 0)
+        {
+            return 1;
+        }
+
+        void* ptr = memCtx.allocate (0);
+        if (ptr == nullptr || memCtx.getSize (ptr) != 0)
+        {
+            return 2;
+        }
+        memCtx.releaseAll ();
+        if (logger.m_numCalls != 1 || logger.m_numAllocations != 1 || logger.m_userSize != 0)
+        {
+            return 3;
+        }
+        memCtx.releaseAll ();
+        if (logger.m_numCalls != 1)
+        {
+            return 4;
+        }
+        memCtx.allocate (10);
+        memCtx.allocate (20);
+    }
+    return logger.m_numCalls == 2 && logger.m_numAllocations == 2 && logger.m_userSize == 30 ? 0 : 5;
+}
+
 int
 main ()
 {
     if (testContextSizes (false) != 0 || testContextSizes (true) != 0)
     {
         return 4;
+    }
+
+    if (testBulkRelease () != 0 || testReleaseLogger () != 0)
+    {
+        return 5;
     }
 
     cookmem::StatsLogger logger;
