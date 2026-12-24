@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <stdexcept>
 
 #include <cookmem.h>
 #include "unittest.h"
@@ -550,10 +551,10 @@ class UnrelatedOverloadArena : public RoundingArena
 public:
     using RoundingArena::getSegment;
 
-    bool
+    void*
     getSegment (std::size_t&, bool)
     {
-        return false;
+        throw std::logic_error ("unrelated function called");
     }
 };
 
@@ -733,6 +734,76 @@ test11 ()
     return 0;
 }
 
+/**
+ * Arenas keep to the maximum size when they are called directly, and only
+ * change the size when they return a segment.
+ */
+template<class Arena>
+static void
+checkMaxSegmentSize ()
+{
+    Arena arena;
+
+    // The minimum size is reduced to the maximum size.
+    std::size_t size = 1024;
+    void* segment = arena.getSegment (size, 4096);
+    ASSERT_NE (nullptr, segment);
+    ASSERT_EQ (std::size_t (4096), size);
+    arena.freeSegment (segment, size);
+
+    // A maximum size above the minimum size changes nothing.
+    size = 1024;
+    segment = arena.getSegment (size, 1024 * 1024);
+    ASSERT_NE (nullptr, segment);
+    ASSERT_EQ (cookmem::DEFAULT_MIN_SEGMENT_SIZE, size);
+    arena.freeSegment (segment, size);
+
+    size = 4096;
+    segment = arena.getSegment (size, 4096);
+    ASSERT_NE (nullptr, segment);
+    ASSERT_EQ (std::size_t (4096), size);
+    arena.freeSegment (segment, size);
+
+    // An odd maximum size is rounded down, so that the segment is aligned.
+    size = 1024;
+    segment = arena.getSegment (size, 4097);
+    ASSERT_NE (nullptr, segment);
+    ASSERT_EQ (std::size_t (4096), size);
+    arena.freeSegment (segment, size);
+
+    // A request above the maximum size fails.
+    size = 8192;
+    ASSERT_EQ (nullptr, arena.getSegment (size, 4096));
+    ASSERT_EQ (std::size_t (8192), size);
+
+    // The system cannot provide the minimum size.
+    // It is volatile, since GCC warns if it sees the size.
+    volatile std::size_t hugeSize = ~static_cast<std::size_t> (0) - 65535;
+    Arena hugeArena (hugeSize);
+    size = 1024;
+    ASSERT_EQ (nullptr, hugeArena.getSegment (size));
+    ASSERT_EQ (std::size_t (1024), size);
+    ASSERT_EQ (nullptr, hugeArena.getSegment (size, hugeSize));
+    ASSERT_EQ (std::size_t (1024), size);
+}
+
+static int
+test12 ()
+{
+    checkMaxSegmentSize<cookmem::MallocArena> ();
+    checkMaxSegmentSize<cookmem::MmapArena> ();
+
+    // The size does not change either when the segment of the underlying arena
+    // is too large, and the segment is returned.
+    RoundingArena arena;
+    cookmem::CachedArena<RoundingArena> cachedArena (arena);
+    std::size_t size = 1024;
+    ASSERT_EQ (nullptr, cachedArena.getSegment (size, 4096));
+    ASSERT_EQ (std::size_t (1024), size);
+    ASSERT_EQ (0, arena.m_numSegments);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -749,6 +820,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test9 ());
         ASSERT_EQ (0, test10 ());
         ASSERT_EQ (0, test11 ());
+        ASSERT_EQ (0, test12 ());
     }
     catch (const unittest::UnitTestException& ex)
     {

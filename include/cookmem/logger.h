@@ -63,10 +63,15 @@ public:
     /**
      * Log the memory segment allocation.
      *
+     * This is called each time the pool asks the arena for a segment.  With a
+     * footprint limit, an allocation can ask again after releasing empty
+     * segments, and does not ask if the segment cannot fit in the limit.
+     *
      * @param   segment
-     *          the segment obtained.
+     *          the segment obtained, or nullptr if the arena did not provide
+     *          one that the pool can use.
      * @param   segmentSize
-     *          the segment size.
+     *          the segment size, or the size requested if segment is nullptr.
      */
     virtual void
     logGetSegment (void* segment, std::size_t segmentSize) = 0;

@@ -69,12 +69,19 @@ public:
      *          This value is updated upon successful request to indicate the
      *          actual size obtained.
      * @param   maxSize
-     *          the maximum size of the segment.
+     *          the maximum size of the segment.  It is rounded down to a
+     *          multiple of ALLOCATION_ALIGNMENT.
      * @return  the allocated pointer.  nullptr if allocation failed.
      */
     void*
     getSegment (std::size_t& size, std::size_t maxSize)
     {
+        // Segment sizes must be aligned.
+        maxSize &= ~(ALLOCATION_ALIGNMENT - 1);
+        if (size > maxSize)
+        {
+            return nullptr;
+        }
         std::size_t minSize = (m_minSize < maxSize) ? m_minSize : maxSize;
         return getSegmentOfSize (size, minSize);
     }
@@ -106,11 +113,13 @@ private:
     void*
     getSegmentOfSize (std::size_t& size, std::size_t minSize)
     {
-        if (size < minSize)
+        std::size_t segmentSize = (size < minSize) ? minSize : size;
+        void* ptr = malloc (segmentSize);
+        if (ptr != nullptr)
         {
-            size = minSize;
+            size = segmentSize;
         }
-        return malloc (size);
+        return ptr;
     }
 
     std::size_t m_minSize;

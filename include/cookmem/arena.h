@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 #include "config.h"
 #include "rbtree.h"
@@ -41,8 +42,8 @@ public:
      *
      * An arena that can return segments larger than requested may also have
      * a function void* getSegment (std::size_t& size, std::size_t maxSize),
-     * which must not return a segment larger than maxSize.  It is optional and is
-     * not part of this interface.  A memory pool with a footprint limit uses
+     * which must not return a segment larger than maxSize.  It is optional
+     * and is not part of this interface.  A memory pool with a footprint limit uses
      * it if the arena has it.  Otherwise, the pool returns a segment that is
      * too large to the arena, and the allocation fails.
      *
@@ -76,12 +77,20 @@ public:
 };
 
 /// @cond INTERNAL
-// Uses the optional getSegment (size, maxSize) of an arena, which must return
-// void*.  The int argument makes this overload preferred when it is valid.
+// Converts only to std::size_t, to find functions with exactly that parameter.
+struct ExactSize
+{
+    template<class T, class = typename std::enable_if<std::is_same<T, std::size_t>::value>::type>
+    operator T () const;
+};
+
+// Uses the optional void* getSegment (std::size_t& size, std::size_t maxSize)
+// of an arena, and no other function that could be called with these arguments.
+// The int argument makes this overload preferred when it is valid.
 template<class Arena>
 auto
 getSegmentUpToImpl (Arena& arena, std::size_t& size, std::size_t maxSize, int)
-    -> typename std::enable_if<std::is_same<decltype (arena.getSegment (size, maxSize)), void*>::value, void*>::type
+    -> typename std::enable_if<std::is_same<decltype (arena.getSegment (size, std::declval<ExactSize> ())), void*>::value, void*>::type
 {
     return arena.getSegment (size, maxSize);
 }
@@ -94,16 +103,27 @@ getSegmentUpToImpl (Arena& arena, std::size_t& size, std::size_t, long)
 }
 
 // Get a segment that is not larger than maxSize from any arena, or nullptr.
+// The size is only changed if a segment is returned.
 template<class Arena>
 void*
 getSegmentUpTo (Arena& arena, std::size_t& size, std::size_t maxSize)
 {
-    void* segment = getSegmentUpToImpl (arena, size, maxSize, 0);
-    if (segment != nullptr && size > maxSize)
+    if (size > maxSize)
     {
-        arena.freeSegment (segment, size);
         return nullptr;
     }
+    std::size_t segmentSize = size;
+    void* segment = cookmem::getSegmentUpToImpl (arena, segmentSize, maxSize, 0);
+    if (segment == nullptr)
+    {
+        return nullptr;
+    }
+    if (segmentSize > maxSize)
+    {
+        arena.freeSegment (segment, segmentSize);
+        return nullptr;
+    }
+    size = segmentSize;
     return segment;
 }
 /// @endcond
@@ -300,7 +320,7 @@ public:
             // The smallest one that is large enough is too large.
             m_tree.add (seg, cachedSize);
         }
-        return getSegmentUpTo (m_arena, size, maxSize);
+        return cookmem::getSegmentUpTo (m_arena, size, maxSize);
     }
 
     /**

@@ -187,8 +187,9 @@ obtaining a new segment, like `malloc_set_footprint_limit` in dlmalloc.
 Before failing, the pool releases the segments that have become entirely
 free, since they count toward the footprint until the next trimming pass.
 The limit applies to the size of the segment the arena returns: the pool
-passes what is left of the limit to the `getSegment (size, maxSize)` of the
-arena, if it has one, and returns a segment that is too large to the arena.
+passes what is left of the limit, rounded down to the alignment, to the
+`getSegment (size, maxSize)` of the arena, if it has one, and returns a
+segment that is too large to the arena.
 
 When an allocation fails, the logger is told and `nullptr` is returned.
 

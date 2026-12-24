@@ -81,12 +81,19 @@ public:
      *          This value is updated upon successful request to indicate the
      *          actual size obtained.
      * @param   maxSize
-     *          the maximum size of the segment.
+     *          the maximum size of the segment.  It is rounded down to a
+     *          multiple of ALLOCATION_ALIGNMENT.
      * @return  the allocated pointer.  nullptr if allocation failed.
      */
     void*
     getSegment (std::size_t& size, std::size_t maxSize)
     {
+        // Segment sizes must be aligned.
+        maxSize &= ~(ALLOCATION_ALIGNMENT - 1);
+        if (size > maxSize)
+        {
+            return nullptr;
+        }
         std::size_t minSize = (m_minSize < maxSize) ? m_minSize : maxSize;
         return getSegmentOfSize (size, minSize);
     }
@@ -117,11 +124,13 @@ private:
     void*
     getSegmentOfSize (std::size_t& size, std::size_t minSize)
     {
-        if (size < minSize)
+        std::size_t segmentSize = (size < minSize) ? minSize : size;
+        void* ptr = VirtualAlloc (nullptr, segmentSize, m_type, m_prot);
+        if (ptr != nullptr)
         {
-            size = minSize;
+            size = segmentSize;
         }
-        return VirtualAlloc (nullptr, size, m_type, m_prot);
+        return ptr;
     }
 
     std::size_t m_minSize;
@@ -180,12 +189,19 @@ public:
      *          This value is updated upon successful request to indicate the
      *          actual size obtained.
      * @param   maxSize
-     *          the maximum size of the segment.
+     *          the maximum size of the segment.  It is rounded down to a
+     *          multiple of ALLOCATION_ALIGNMENT.
      * @return  the allocated pointer.  nullptr if allocation failed.
      */
     void*
     getSegment (std::size_t& size, std::size_t maxSize)
     {
+        // Segment sizes must be aligned.
+        maxSize &= ~(ALLOCATION_ALIGNMENT - 1);
+        if (size > maxSize)
+        {
+            return nullptr;
+        }
         std::size_t minSize = (m_minSize < maxSize) ? m_minSize : maxSize;
         return getSegmentOfSize (size, minSize);
     }
@@ -218,15 +234,13 @@ private:
     void*
     getSegmentOfSize (std::size_t& size, std::size_t minSize)
     {
-        if (size < minSize)
-        {
-            size = minSize;
-        }
-        void* ptr = mmap(nullptr, size, m_prot, m_flag, -1, 0);
+        std::size_t segmentSize = (size < minSize) ? minSize : size;
+        void* ptr = mmap(nullptr, segmentSize, m_prot, m_flag, -1, 0);
         if (ptr == MAP_FAILED)
         {
             return nullptr;
         }
+        size = segmentSize;
         return ptr;
     }
 

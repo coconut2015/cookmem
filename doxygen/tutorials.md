@@ -142,8 +142,8 @@ The limit applies to the size of the segments the arena returns, which can be
 larger than requested.  Near the limit, cookmem::MmapArena and
 cookmem::MallocArena return segments smaller than their minimum size, and
 cookmem::CachedArena skips cached segments that are too large.
-cookmem::FixedArena always provides its whole buffer, so the pool cannot use
-it when the limit is smaller than the buffer.  Your own arena can have a
+cookmem::FixedArena always provides its whole aligned buffer, so the pool
+cannot use it when the limit is smaller than that.  Your own arena can have a
 `getSegment (size, maxSize)` function to keep its segments within the limit.
 Without it, the pool gives a segment that is too large back to the arena, and
 the allocation fails.

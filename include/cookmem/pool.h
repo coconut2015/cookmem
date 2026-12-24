@@ -1882,12 +1882,7 @@ private:
         {
             return nullptr;
         }
-        size_type actualSize = segSize;
-        MemSegment* seg = (MemSegment*)getSegmentUpTo (m_arena, actualSize, maxSize);
-        if (seg != nullptr)
-        {
-            segSize = actualSize;
-        }
+        MemSegment* seg = (MemSegment*)cookmem::getSegmentUpTo (m_arena, segSize, maxSize);
         m_logger.logGetSegment (seg, segSize);
         return seg;
     }
