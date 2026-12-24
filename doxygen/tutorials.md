@@ -137,9 +137,26 @@ amount of memory.
 The footprint includes the overhead of the segments, so slightly less memory
 than the limit is available for allocations.  It also includes segments that
 became empty and have not been released yet; before an allocation fails on
-the limit, the pool releases them and tries again.  `reallocate ()` that has
-to move the memory needs the old and the new memory at the same time, so a
-buffer that grows this way can reach about half of the limit.
+the limit, the pool releases them and tries again.
+
+The limit applies to the size of the segments the arena returns, which can be
+larger than requested.  The pool gives a segment that is too large back to the
+arena, and the allocation fails if releasing empty segments does not make
+enough room:
+
+* cookmem::MmapArena and cookmem::MallocArena return segments of at least their
+  minimum size, which is 64 KB by default.  With a smaller limit, the pool
+  cannot get any new segment, and up to the minimum size can remain unused
+  near the limit.  Pass a smaller minimum size to the constructor of the arena
+  to avoid this.
+* cookmem::CachedArena can return a cached segment that is too large, even if a
+  new segment would fit.  Its `releaseAll ()` empties the cache.
+* cookmem::FixedArena always provides its whole aligned buffer, so the limit
+  must not be smaller than that.
+
+`reallocate ()` that has to move the memory needs the old and the new memory
+at the same time, so a buffer that grows this way can reach about half of the
+limit.
 
 \include example_footprintLimit.cpp
 

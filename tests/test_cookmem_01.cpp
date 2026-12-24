@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 
@@ -514,6 +515,180 @@ test10 ()
     return 0;
 }
 
+/**
+ * An arena like one written by a user.  It rounds segments up to 64 KB and
+ * counts them.
+ */
+class RoundingArena
+{
+public:
+    void*
+    getSegment (std::size_t& size)
+    {
+        size = (size + 65535) & ~static_cast<std::size_t> (65535);
+        ++m_numSegments;
+        return malloc (size);
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t)
+    {
+        --m_numSegments;
+        free (ptr);
+        return false;
+    }
+
+    int m_numSegments = 0;
+};
+
+/** Counts how often the arena was asked for a segment without success. */
+class FailureLogger : public cookmem::NoActionMemLogger
+{
+public:
+    void
+    logGetSegment (void* segment, std::size_t segmentSize)
+    {
+        if (segment == nullptr)
+        {
+            ++m_numFailures;
+            m_failedSize = segmentSize;
+        }
+    }
+
+    int m_numFailures = 0;
+    std::size_t m_failedSize = 0;
+};
+
+/**
+ * Allocate until the footprint limit is reached.  The footprint must never go
+ * over the limit, even though arenas return segments larger than requested.
+ *
+ * @return  the number of successful allocations.
+ */
+template<class Context>
+static std::size_t
+allocateUpToLimit (Context& memCtx, std::size_t limit, std::size_t size)
+{
+    memCtx.setFootprintLimit (limit);
+    std::size_t count = 0;
+    while (memCtx.allocate (size) != nullptr)
+    {
+        ++count;
+        ASSERT_EQ (true, memCtx.getFootprint () <= limit);
+    }
+    memCtx.validate ();
+    return count;
+}
+
+/**
+ * The footprint limit applies to the size of the segment the arena returns,
+ * not only to the size requested.
+ */
+static int
+test11 ()
+{
+    // The minimum segment size is 64 KB.  Odd limits must work too.
+    const std::size_t limits[] = { 1024, 65535, 65536, 100000, 200001 };
+    for (std::size_t limit : limits)
+    {
+        const bool fits = limit >= cookmem::DEFAULT_MIN_SEGMENT_SIZE;
+        cookmem::SimpleMemContext<cookmem::MmapArena> mmapCtx;
+        ASSERT_EQ (fits, allocateUpToLimit (mmapCtx, limit, 100) > 0);
+        cookmem::SimpleMemContext<cookmem::MallocArena> mallocCtx;
+        ASSERT_EQ (fits, allocateUpToLimit (mallocCtx, limit, 100) > 0);
+        cookmem::CachedMemContext<> cachedCtx;
+        ASSERT_EQ (fits, allocateUpToLimit (cachedCtx, limit, 100) > 0);
+    }
+
+    // A smaller minimum segment size allows a smaller limit.
+    {
+        cookmem::MallocArena arena (1024);
+        cookmem::NoActionMemLogger logger;
+        cookmem::MemContext<cookmem::MallocArena, cookmem::NoActionMemLogger> memCtx (arena, logger);
+        ASSERT_EQ (true, allocateUpToLimit (memCtx, 4096, 100) > 0);
+        ASSERT_EQ (std::size_t (4096), memCtx.getFootprint ());
+    }
+
+    // A cached segment that is too large goes back to the cache.
+    {
+        cookmem::CachedMemContext<> memCtx;
+        memCtx.deallocate (memCtx.allocate (1024 * 1024));
+        ASSERT_EQ (std::size_t (0), memCtx.getFootprint ());
+        memCtx.setFootprintLimit (200000);
+        ASSERT_EQ (nullptr, memCtx.allocate (100));
+        ASSERT_EQ (std::size_t (0), memCtx.getFootprint ());
+
+        memCtx.setFootprintLimit (0);
+        ASSERT_NE (nullptr, memCtx.allocate (900 * 1024));
+        ASSERT_EQ (true, memCtx.getFootprint () > 1024 * 1024);
+
+        // Without it, a new segment that fits is obtained.
+        memCtx.releaseAllToSystem ();
+        memCtx.setFootprintLimit (200000);
+        ASSERT_NE (nullptr, memCtx.allocate (100));
+    }
+
+    // The buffer of a FixedArena is always used whole.
+    {
+        static char buffer[8192];
+        cookmem::FixedArena arena (buffer, sizeof (buffer));
+        cookmem::NoActionMemLogger logger;
+        cookmem::MemContext<cookmem::FixedArena, cookmem::NoActionMemLogger> memCtx (arena, logger);
+        memCtx.setFootprintLimit (4096);
+        ASSERT_EQ (nullptr, memCtx.allocate (100));
+        ASSERT_EQ (std::size_t (0), memCtx.getFootprint ());
+        // The rejected segment went back to the arena.
+        memCtx.setFootprintLimit (sizeof (buffer));
+        ASSERT_NE (nullptr, memCtx.allocate (100));
+    }
+
+    // A segment that is too large is returned to the arena.  Then empty
+    // segments are released to make room, and the arena is asked again.
+    {
+        RoundingArena arena;
+        cookmem::StatsLogger logger;
+        cookmem::MemContext<RoundingArena, cookmem::StatsLogger> memCtx (arena, logger);
+        memCtx.setFootprintLimit (150000);
+        ASSERT_NE (nullptr, memCtx.allocate (40000));
+        void* second = memCtx.allocate (40000);
+        ASSERT_NE (nullptr, second);
+        ASSERT_EQ (2, arena.m_numSegments);
+        // The estimate fits in what is left, but the segment does not.
+        memCtx.setFootprintLimit (190000);
+        ASSERT_EQ (nullptr, memCtx.allocate (50000));
+        ASSERT_EQ (2, arena.m_numSegments);
+        ASSERT_EQ (std::size_t (131072), memCtx.getFootprint ());
+        ASSERT_EQ (std::size_t (131072), logger.getStats ().getCurrentSegmentSize ());
+
+        // This request needs 128 KB, which only fits after the segment that
+        // became empty is released.
+        memCtx.deallocate (second);
+        memCtx.setFootprintLimit (65536 * 2 + 70000);
+        ASSERT_NE (nullptr, memCtx.allocate (66000));
+        ASSERT_EQ (std::size_t (65536 * 3), memCtx.getFootprint ());
+        ASSERT_EQ (2, arena.m_numSegments);
+        memCtx.validate ();
+    }
+
+    // The logger is told when the arena has no suitable segment, but not when
+    // the limit is reached without asking the arena.
+    {
+        RoundingArena arena;
+        FailureLogger logger;
+        cookmem::MemContext<RoundingArena, FailureLogger> memCtx (arena, logger);
+        memCtx.setFootprintLimit (1024);
+        ASSERT_EQ (nullptr, memCtx.allocate (2000));
+        ASSERT_EQ (0, logger.m_numFailures);
+        ASSERT_EQ (nullptr, memCtx.allocate (100));
+        ASSERT_EQ (1, logger.m_numFailures);
+        ASSERT_EQ (std::size_t (65536), logger.m_failedSize);
+        ASSERT_EQ (0, arena.m_numSegments);
+        memCtx.setFootprintLimit (65536);
+        ASSERT_NE (nullptr, memCtx.allocate (100));
+    }
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -529,6 +704,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test8 ());
         ASSERT_EQ (0, test9 ());
         ASSERT_EQ (0, test10 ());
+        ASSERT_EQ (0, test11 ());
     }
     catch (const unittest::UnitTestException& ex)
     {
