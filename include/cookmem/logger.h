@@ -135,14 +135,10 @@ public:
      * in releaseAll () or because the pool is destroyed.  logDeallocation ()
      * is not called for them.  It is called even if nothing is allocated.
      *
-     * This function is optional: a logger that does not inherit from
-     * MemLogger does not need to have it.  It must not throw, since the
-     * destructor of the pool calls it.
+     * It must not throw, since the destructor of the pool calls it.
      */
     virtual void
-    logReleaseAll ()
-    {
-    }
+    logReleaseAll () = 0;
 
     /**
      * Log an error that the memory pool detected: a double free
@@ -200,6 +196,9 @@ public:
 
     /** Does nothing.  See MemLogger::logDeallocation(). */
     inline void logDeallocation (void*, std::size_t) { }
+
+    /** Does nothing.  See MemLogger::logReleaseAll(). */
+    inline void logReleaseAll () { }
 
     /**
      * Report a memory error by throwing an exception.
@@ -535,23 +534,6 @@ public:
 private:
     MemStatistics m_stats;
 };
-
-/// @cond INTERNAL
-// Calls the optional logReleaseAll () of a logger.  The int argument makes
-// this overload preferred when the logger has the function.
-template<class Logger>
-auto
-callLogReleaseAll (Logger& logger, int) -> decltype (logger.logReleaseAll (), void ())
-{
-    logger.logReleaseAll ();
-}
-
-template<class Logger>
-void
-callLogReleaseAll (Logger&, long)
-{
-}
-/// @endcond
 
 }   // namespace cookmem
 

@@ -644,7 +644,7 @@ public:
      */
     ~MemPool()
     {
-        cookmem::callLogReleaseAll (m_logger, 0);
+        m_logger.logReleaseAll ();
         MemSegment* seg = m_segList;
         while (seg)
         {
@@ -1288,7 +1288,7 @@ public:
     void
     releaseAll ()
     {
-        cookmem::callLogReleaseAll (m_logger, 0);
+        m_logger.logReleaseAll ();
         MemSegment* seg = m_segList;
         while (seg)
         {

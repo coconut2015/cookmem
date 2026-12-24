@@ -158,8 +158,9 @@ alignment.
 `releaseAll ()` and destroying the context free all remaining allocations, so
 cookmem::StatsLogger then counts everything as freed.  Use a separate
 cookmem::StatsLogger for each context, since this includes the allocations of
-other contexts that use the same logger.  Your own logger can have a
-`logReleaseAll ()` function to be told about it (see cookmem::MemLogger).
+other contexts that use the same logger.  Your own logger needs a
+`logReleaseAll ()` function, which is called at that point (see
+cookmem::MemLogger).
 
 \include example_StatsLogger.cpp
 

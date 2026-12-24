@@ -208,7 +208,7 @@ testStatsSubclass ()
     return allFreed (stats) && stats.getNumAllocations () == 1 ? 0 : 2;
 }
 
-/** A logger that only adds the optional logReleaseAll (). */
+/** Counts the calls of logReleaseAll (). */
 class ReleaseLogger : public cookmem::NoActionMemLogger
 {
 public:
