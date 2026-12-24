@@ -366,9 +366,6 @@ memory is freed.  dlmalloc has no equivalent.
 * `getPool ().print ()` prints every segment and chunk to stdout.
 * cookmem::StatsLogger counts allocations by how they were satisfied (small
   bin, tree, dv, new segment or failure), along with segments and errors.
-  For loggers with a `logReleaseAll ()` function, like this one, the pool
-  counts the allocations in use, so that it can report the ones freed at once
-  by `releaseAll ()` or its destructor without visiting them.
 
 ### dlmalloc Features That Are Not Implemented
 

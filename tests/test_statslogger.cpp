@@ -99,65 +99,113 @@ testContextSizes (bool storingExactSize)
     return statsMatch (memCtx, ptrs) ? 0 : 7;
 }
 
+/** Check that every allocation counted is also counted as freed. */
+static bool
+allFreed (const cookmem::MemStatistics& stats)
+{
+    return stats.getCurrentAllocated () == 0 &&
+           stats.getTotalAllocated () == stats.getTotalDeallocated () &&
+           stats.getNumAllocations () == stats.getNumDeallocations ();
+}
+
 /**
  * releaseAll () and destroying the context free every allocation at once, so
- * they no longer count as allocated.  Contexts that share a logger only
- * remove their own allocations.
+ * nothing counts as allocated afterwards.
  */
 static int
-testBulkRelease ()
+testReleaseAll ()
 {
-    typedef cookmem::MemContext<cookmem::MmapArena, cookmem::StatsLogger> SharedContext;
-    cookmem::MmapArena arena;
-    cookmem::StatsLogger logger;
-    const cookmem::MemStatistics& stats = logger.getStats ();
-
-    SharedContext memCtx (arena, logger);
-    void* kept = memCtx.allocate (500);
-    const std::size_t keptSize = memCtx.getSize (kept);
     {
-        SharedContext other (arena, logger);
-        void* ptr = other.allocate (1000);
-        other.allocate (2000);
-        other.allocateAligned (3000, 256);
-        other.deallocate (ptr);
-        // Reallocations in place change the bytes to remove.
-        ptr = other.allocate (100);
-        if (!other.resizeInPlace (ptr, 400) || !other.resizeInPlace (ptr, 200))
+        StatsContext memCtx;
+        const cookmem::MemStatistics& stats = memCtx.getLogger ().getStats ();
+        for (int i = 0; i < 3; ++i)
         {
-            return 1;
+            memCtx.deallocate (memCtx.allocate (1000));
+            memCtx.allocate (2000);
+            memCtx.allocateAligned (3000, 256);
+            if (allFreed (stats))
+            {
+                return 1;
+            }
+            memCtx.releaseAll ();
+            if (!allFreed (stats))
+            {
+                return 2;
+            }
         }
-
-        other.releaseAll ();
-        if (stats.getCurrentAllocated () != keptSize ||
-            stats.getTotalAllocated () - stats.getTotalDeallocated () != keptSize ||
-            stats.getNumAllocations () - stats.getNumDeallocations () != 1)
-        {
-            return 2;
-        }
-
-        // Nothing is left to remove the second time.
-        other.releaseAll ();
-        if (stats.getCurrentAllocated () != keptSize ||
-            stats.getNumAllocations () - stats.getNumDeallocations () != 1)
+        if (stats.getNumAllocations () != 9 || stats.getPeakAllocated () < 5000)
         {
             return 3;
         }
 
-        // The context can be used again, and its destructor counts too.
-        ptr = other.allocate (700);
-        if (stats.getCurrentAllocated () != keptSize + other.getSize (ptr))
+        // Statistics that were reset while memory was allocated.
+        memCtx.allocate (1000);
+        memCtx.getLogger ().getStats () = cookmem::MemStatistics ();
+        memCtx.releaseAll ();
+        if (!allFreed (stats))
         {
             return 4;
         }
     }
-    if (stats.getCurrentAllocated () != keptSize ||
-        stats.getNumAllocations () - stats.getNumDeallocations () != 1)
+
+    // One logger for two contexts, one after the other.
+    cookmem::MmapArena arena;
+    cookmem::StatsLogger logger;
+    for (std::size_t i = 1; i <= 2; ++i)
     {
-        return 5;
+        cookmem::MemContext<cookmem::MmapArena, cookmem::StatsLogger> memCtx (arena, logger);
+        void* ptr = memCtx.allocate (1000);
+        if (logger.getStats ().getCurrentAllocated () != memCtx.getSize (ptr) ||
+            logger.getStats ().getNumAllocations () != i)
+        {
+            return 5;
+        }
     }
-    memCtx.deallocate (kept);
-    return stats.getCurrentAllocated () == 0 ? 0 : 6;
+    return allFreed (logger.getStats ()) ? 0 : 6;
+}
+
+/** Only counts large allocations. */
+class LargeStatsLogger : public cookmem::StatsLogger
+{
+public:
+    void
+    logAllocation (void* userPtr, std::size_t userSize, cookmem::MemAllocType_et allocType)
+    {
+        if (userSize >= 1000)
+        {
+            cookmem::StatsLogger::logAllocation (userPtr, userSize, allocType);
+        }
+    }
+
+    void
+    logDeallocation (void* userPtr, std::size_t userSize)
+    {
+        if (userSize >= 1000)
+        {
+            cookmem::StatsLogger::logDeallocation (userPtr, userSize);
+        }
+    }
+};
+
+/**
+ * A subclass that does not count every allocation inherits logReleaseAll (),
+ * which must not remove what was never counted.
+ */
+static int
+testStatsSubclass ()
+{
+    cookmem::SimpleMemContext<cookmem::MmapArena, LargeStatsLogger> memCtx;
+    const cookmem::MemStatistics& stats = memCtx.getLogger ().getStats ();
+    memCtx.allocate (100);
+    memCtx.releaseAll ();
+    if (!allFreed (stats) || stats.getNumAllocations () != 0)
+    {
+        return 1;
+    }
+    memCtx.allocate (100);
+    memCtx.allocate (5000);
+    memCtx.releaseAll ();
+    return allFreed (stats) && stats.getNumAllocations () == 1 ? 0 : 2;
 }
 
 /** A logger that only adds the optional logReleaseAll (). */
@@ -165,22 +213,15 @@ class ReleaseLogger : public cookmem::NoActionMemLogger
 {
 public:
     void
-    logReleaseAll (std::size_t numAllocations, std::size_t userSize)
+    logReleaseAll ()
     {
         ++m_numCalls;
-        m_numAllocations = numAllocations;
-        m_userSize = userSize;
     }
 
-    int         m_numCalls = 0;
-    std::size_t m_numAllocations = 0;
-    std::size_t m_userSize = 0;
+    int m_numCalls = 0;
 };
 
-/**
- * logReleaseAll () is called once for the allocations in use, even if their
- * size is 0, and not at all if there are none.
- */
+/** logReleaseAll () is called by releaseAll () and by the destructor. */
 static int
 testReleaseLogger ()
 {
@@ -188,34 +229,18 @@ testReleaseLogger ()
     ReleaseLogger logger;
     {
         cookmem::MemContext<cookmem::MmapArena, ReleaseLogger> memCtx (arena, logger);
-        memCtx.setStoringExactSize (true);
-        memCtx.releaseAll ();
         memCtx.deallocate (memCtx.allocate (10));
-        memCtx.releaseAll ();
         if (logger.m_numCalls != 0)
         {
             return 1;
         }
-
-        void* ptr = memCtx.allocate (0);
-        if (ptr == nullptr || memCtx.getSize (ptr) != 0)
-        {
-            return 2;
-        }
-        memCtx.releaseAll ();
-        if (logger.m_numCalls != 1 || logger.m_numAllocations != 1 || logger.m_userSize != 0)
-        {
-            return 3;
-        }
         memCtx.releaseAll ();
         if (logger.m_numCalls != 1)
         {
-            return 4;
+            return 2;
         }
-        memCtx.allocate (10);
-        memCtx.allocate (20);
     }
-    return logger.m_numCalls == 2 && logger.m_numAllocations == 2 && logger.m_userSize == 30 ? 0 : 5;
+    return logger.m_numCalls == 2 ? 0 : 3;
 }
 
 int
@@ -226,7 +251,7 @@ main ()
         return 4;
     }
 
-    if (testBulkRelease () != 0 || testReleaseLogger () != 0)
+    if (testReleaseAll () != 0 || testStatsSubclass () != 0 || testReleaseLogger () != 0)
     {
         return 5;
     }

@@ -597,10 +597,6 @@ private:
      * The padding byte.
      */
     char            m_paddingByte;
-    /**
-     * The allocations in use, if the logger needs to know about them.
-     */
-    LiveAllocations<Logger> m_liveAllocations;
 public:
     /**
      * Constructor
@@ -633,8 +629,7 @@ public:
       m_maxFootprint (0),
       m_storingExactSize (paddingSize != 0),
       m_padding (paddingSize),
-      m_paddingByte (DEFAULT_PADDING_BYTE),
-      m_liveAllocations ()
+      m_paddingByte (DEFAULT_PADDING_BYTE)
     {
         if (m_padding > MAX_PADDING_SIZE)
         {
@@ -649,7 +644,7 @@ public:
      */
     ~MemPool()
     {
-        m_liveAllocations.releaseAll (m_logger);
+        cookmem::callLogReleaseAll (m_logger, 0);
         MemSegment* seg = m_segList;
         while (seg)
         {
@@ -963,7 +958,7 @@ public:
                 chunk->setFreeChunkSize (mergedSize);
             }
             setUsed (chunk, newUserSize);
-            logReallocation (ptr, oldUserSize, chunk->getUserSize ());
+            m_logger.logReallocation (ptr, oldUserSize, chunk->getUserSize ());
             return true;
         }
 
@@ -991,7 +986,7 @@ public:
         {
             setUsed (chunk, newUserSize);
         }
-        logReallocation (ptr, oldUserSize, chunk->getUserSize ());
+        m_logger.logReallocation (ptr, oldUserSize, chunk->getUserSize ());
         return true;
     }
 
@@ -1062,9 +1057,7 @@ public:
                     }
                 }
             }
-            size_type loggedSize = chunk->getUserSize ();
-            m_logger.logDeallocation (ptr, loggedSize);
-            m_liveAllocations.remove (loggedSize);
+            m_logger.logDeallocation (ptr, chunk->getUserSize ());
             chunk->clearUsed ();
 
             bool        prevChunkUsed = chunk->isPrevChunkUsed ();
@@ -1295,7 +1288,7 @@ public:
     void
     releaseAll ()
     {
-        m_liveAllocations.releaseAll (m_logger);
+        cookmem::callLogReleaseAll (m_logger, 0);
         MemSegment* seg = m_segList;
         while (seg)
         {
@@ -2237,17 +2230,8 @@ private:
         T* userPtr = chunk2Mem (chunk);
         // Log the size the chunk reports, which deallocate () logs too.
         // Without the exact size, it is the requested size rounded up.
-        size_type loggedSize = chunk->getUserSize ();
-        m_logger.logAllocation (userPtr, loggedSize, allocType);
-        m_liveAllocations.add (loggedSize);
+        m_logger.logAllocation (userPtr, chunk->getUserSize (), allocType);
         return userPtr;
-    }
-
-    inline void
-    logReallocation (T* ptr, size_type oldUserSize, size_type newUserSize)
-    {
-        m_logger.logReallocation (ptr, oldUserSize, newUserSize);
-        m_liveAllocations.resize (oldUserSize, newUserSize);
     }
 };
 

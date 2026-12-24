@@ -153,9 +153,13 @@ does nothing, so the statistics cost nothing unless you ask for them.
 Byte counts use the sizes that `getSize ()` reports: the requested sizes
 when the exact size is stored (see \ref querying "Querying Pointer
 Information"), and otherwise the requested sizes rounded up to the
-alignment.  `releaseAll ()` and destroying the context free all remaining
-allocations, so the statistics count them as freed.  Your own logger can have
-a `logReleaseAll ()` function to be told about them (see cookmem::MemLogger).
+alignment.
+
+`releaseAll ()` and destroying the context free all remaining allocations, so
+cookmem::StatsLogger then counts everything as freed.  Use a separate
+cookmem::StatsLogger for each context, since this includes the allocations of
+other contexts that use the same logger.  Your own logger can have a
+`logReleaseAll ()` function to be told about it (see cookmem::MemLogger).
 
 \include example_StatsLogger.cpp
 
