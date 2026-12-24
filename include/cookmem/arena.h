@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "config.h"
 #include "rbtree.h"
@@ -37,6 +38,13 @@ public:
 
     /**
      * Allocate an arena segment.
+     *
+     * An arena that can return segments larger than requested may also have
+     * a function void* getSegment (std::size_t& size, std::size_t maxSize),
+     * which must not return a segment larger than maxSize.  It is optional and is
+     * not part of this interface.  A memory pool with a footprint limit uses
+     * it if the arena has it.  Otherwise, the pool returns a segment that is
+     * too large to the arena, and the allocation fails.
      *
      * @param [in,out]  size
      *          the size of the page.  This value is updated upon successful
@@ -66,6 +74,39 @@ public:
     virtual void
     releaseAll () = 0;
 };
+
+/// @cond INTERNAL
+// Uses the optional getSegment (size, maxSize) of an arena, which must return
+// void*.  The int argument makes this overload preferred when it is valid.
+template<class Arena>
+auto
+getSegmentUpToImpl (Arena& arena, std::size_t& size, std::size_t maxSize, int)
+    -> typename std::enable_if<std::is_same<decltype (arena.getSegment (size, maxSize)), void*>::value, void*>::type
+{
+    return arena.getSegment (size, maxSize);
+}
+
+template<class Arena>
+void*
+getSegmentUpToImpl (Arena& arena, std::size_t& size, std::size_t, long)
+{
+    return arena.getSegment (size);
+}
+
+// Get a segment that is not larger than maxSize from any arena, or nullptr.
+template<class Arena>
+void*
+getSegmentUpTo (Arena& arena, std::size_t& size, std::size_t maxSize)
+{
+    void* segment = getSegmentUpToImpl (arena, size, maxSize, 0);
+    if (segment != nullptr && size > maxSize)
+    {
+        arena.freeSegment (segment, size);
+        return nullptr;
+    }
+    return segment;
+}
+/// @endcond
 
 /**
  * This memory arena simply wraps around a piece of memory which is used for
@@ -229,6 +270,37 @@ public:
             return seg;
         }
         return m_arena.getSegment(size);
+    }
+
+    /**
+     * Allocate an arena segment that is not larger than a maximum size.
+     *
+     * Cached segments that are too large stay in the cache.
+     *
+     * @param [in,out]  size
+     *          the size of the page, which is not larger than maxSize.  This
+     *          value is updated upon successful request to indicate the
+     *          actual size obtained.
+     * @param   maxSize
+     *          the maximum size of the segment.
+     * @return  the allocated pointer.  nullptr if allocation failed.
+     */
+    void*
+    getSegment (std::size_t& size, std::size_t maxSize)
+    {
+        std::size_t cachedSize = size;
+        void* seg = m_tree.remove (cachedSize);
+        if (seg)
+        {
+            if (cachedSize <= maxSize)
+            {
+                size = cachedSize;
+                return seg;
+            }
+            // The smallest one that is large enough is too large.
+            m_tree.add (seg, cachedSize);
+        }
+        return getSegmentUpTo (m_arena, size, maxSize);
     }
 
     /**

@@ -26,6 +26,7 @@
 #endif /* _WIN32 */
 
 #include "config.h"
+#include "arena.h"
 #include "exception.h"
 #include "logger.h"
 #include "rbtree.h"
@@ -1861,6 +1862,37 @@ private:
     }
 
     /**
+     * Get a segment that does not make the footprint go over the limit.  The
+     * arena can return a segment larger than requested, so it is told how
+     * much is left.  The logger is only told if the arena is asked.
+     *
+     * @param [in,out]  segSize
+     *          the segment size needed, a multiple of ALLOCATION_ALIGNMENT.
+     *          It is updated to the actual size if a segment is returned.
+     * @return  the segment, or nullptr if there is none within the limit.
+     */
+    MemSegment*
+    getSegmentWithinLimit (size_type& segSize)
+    {
+        // The limit may have been set below the current footprint.
+        size_type maxSize = (m_footprint < m_footprintLimit) ? m_footprintLimit - m_footprint : 0;
+        // An arena can use all of it, so keep the segment size aligned.
+        maxSize &= ~ALIGN_MASK;
+        if (segSize > maxSize)
+        {
+            return nullptr;
+        }
+        size_type actualSize = segSize;
+        MemSegment* seg = (MemSegment*)getSegmentUpTo (m_arena, actualSize, maxSize);
+        if (seg != nullptr)
+        {
+            segSize = actualSize;
+        }
+        m_logger.logGetSegment (seg, segSize);
+        return seg;
+    }
+
+    /**
      * Obtain a large memory chunk from memory arena.
      *
      * @param   chunkSize
@@ -1883,30 +1915,30 @@ private:
         }
 
         /*
-         * Check user specified foot print limit
-         */
-        if (m_footprintLimit != 0)
-        {
-            size_type fp = m_footprint + estSize;
-            if (fp > m_footprint && fp > m_footprintLimit)
-            {
-                // Empty segments count toward the footprint until the next
-                // trimming pass.  Release them before giving up.
-                trimEmptySegments ();
-                fp = m_footprint + estSize;
-            }
-            if (fp <= m_footprint || fp > m_footprintLimit)
-            {
-                return nullptr;
-            }
-        }
-
-        /*
          * Request memory segments from arena.
          */
         size_type segSize = estSize;
-        MemSegment* seg = (MemSegment*)m_arena.getSegment (segSize);
-        m_logger.logGetSegment (seg, segSize);
+        MemSegment* seg;
+        if (m_footprintLimit == 0)
+        {
+            seg = (MemSegment*)m_arena.getSegment (segSize);
+            m_logger.logGetSegment (seg, segSize);
+        }
+        else
+        {
+            seg = getSegmentWithinLimit (segSize);
+            if (seg == nullptr)
+            {
+                // Empty segments count toward the footprint until the next
+                // trimming pass.  Release them before giving up.
+                size_type footprint = m_footprint;
+                trimEmptySegments ();
+                if (m_footprint != footprint)
+                {
+                    seg = getSegmentWithinLimit (segSize);
+                }
+            }
+        }
 
         /*
          * Initialize the segment obtained.

@@ -69,11 +69,26 @@ public:
     void*
     getSegment(std::size_t& size)
     {
-        if (size < m_minSize)
-        {
-            size = m_minSize;
-        }
-        return VirtualAlloc (nullptr, size, m_type, m_prot);
+        return getSegmentOfSize (size, m_minSize);
+    }
+
+    /**
+     * Allocate an arena segment that is not larger than a maximum size.  The
+     * minimum segment size is reduced to the maximum size if necessary.
+     *
+     * @param [in,out]  size
+     *          the size of the segment, which is not larger than maxSize.
+     *          This value is updated upon successful request to indicate the
+     *          actual size obtained.
+     * @param   maxSize
+     *          the maximum size of the segment.
+     * @return  the allocated pointer.  nullptr if allocation failed.
+     */
+    void*
+    getSegment (std::size_t& size, std::size_t maxSize)
+    {
+        std::size_t minSize = (m_minSize < maxSize) ? m_minSize : maxSize;
+        return getSegmentOfSize (size, minSize);
     }
 
     /**
@@ -99,6 +114,16 @@ public:
     }
 
 private:
+    void*
+    getSegmentOfSize (std::size_t& size, std::size_t minSize)
+    {
+        if (size < minSize)
+        {
+            size = minSize;
+        }
+        return VirtualAlloc (nullptr, size, m_type, m_prot);
+    }
+
     std::size_t m_minSize;
     DWORD       m_prot;
     DWORD       m_type;
@@ -143,16 +168,26 @@ public:
     void*
     getSegment (std::size_t& size)
     {
-        if (size < m_minSize)
-        {
-            size = m_minSize;
-        }
-        void* ptr = mmap(nullptr, size, m_prot, m_flag, -1, 0);
-        if (ptr == MAP_FAILED)
-        {
-            return nullptr;
-        }
-        return ptr;
+        return getSegmentOfSize (size, m_minSize);
+    }
+
+    /**
+     * Allocate an arena segment that is not larger than a maximum size.  The
+     * minimum segment size is reduced to the maximum size if necessary.
+     *
+     * @param [in,out]  size
+     *          the size of the segment, which is not larger than maxSize.
+     *          This value is updated upon successful request to indicate the
+     *          actual size obtained.
+     * @param   maxSize
+     *          the maximum size of the segment.
+     * @return  the allocated pointer.  nullptr if allocation failed.
+     */
+    void*
+    getSegment (std::size_t& size, std::size_t maxSize)
+    {
+        std::size_t minSize = (m_minSize < maxSize) ? m_minSize : maxSize;
+        return getSegmentOfSize (size, minSize);
     }
 
     /**
@@ -180,6 +215,21 @@ public:
     }
 
 private:
+    void*
+    getSegmentOfSize (std::size_t& size, std::size_t minSize)
+    {
+        if (size < minSize)
+        {
+            size = minSize;
+        }
+        void* ptr = mmap(nullptr, size, m_prot, m_flag, -1, 0);
+        if (ptr == MAP_FAILED)
+        {
+            return nullptr;
+        }
+        return ptr;
+    }
+
     std::size_t m_minSize;
     int         m_prot;
     int         m_flag;
