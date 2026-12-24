@@ -277,6 +277,156 @@ testLogError ()
     return 0;
 }
 
+static void
+ignoreAllocation (void*, std::size_t)
+{
+}
+
+/**
+ * An overflow can also overwrite the last byte of the chunk, which stores the
+ * size.  The pool must detect that, and not use the size.
+ *
+ * @param   units
+ *          the size of the memory in the chunk, in alignment units.
+ * @param   value
+ *          the value to overwrite the memory with.
+ * @param   numErrors
+ *          the number of errors that the logger should get.
+ * @param   action
+ *          called with the context and the pointer.  It must fail.
+ */
+template<class Action>
+static void
+checkOverwrittenSize (std::size_t units, unsigned char value, int numErrors, Action action)
+{
+    cookmem::MmapArena arena;
+    RecordingLogger logger;
+    RecordingContext memCtx (arena, logger, cookmem::MAX_PADDING_SIZE);
+    // Make the overflow reach the end of the chunk.
+    const std::size_t usable = units * cookmem::ALLOCATION_ALIGNMENT;
+    const std::size_t size = usable - cookmem::MAX_PADDING_SIZE - 1;
+    char* ptr = static_cast<char*> (memCtx.allocate (size));
+    ASSERT_NE (nullptr, ptr);
+    // The next chunk is in use, so the memory has to move to grow.
+    ASSERT_NE (nullptr, memCtx.allocate (size));
+    ASSERT_EQ (2u, memCtx.forEachAllocation (ignoreAllocation));
+    memset (ptr, value, usable);
+
+    bool thrown = false;
+    try
+    {
+        action (memCtx, ptr);
+    }
+    catch (const cookmem::Exception& ex)
+    {
+        thrown = true;
+        ASSERT_EQ (cookmem::MEM_ERROR_PADDING, ex.getError ());
+    }
+    ASSERT_EQ (true, thrown);
+    ASSERT_EQ (numErrors, logger.numErrors);
+    if (numErrors > 0)
+    {
+        ASSERT_EQ (static_cast<void*> (ptr), logger.ptr);
+        ASSERT_EQ (cookmem::MEM_ERROR_PADDING, logger.error);
+    }
+
+    // Printing the pool still works.
+    memCtx.getPool ().print ();
+    ASSERT_EQ (numErrors, logger.numErrors);
+}
+
+static int
+testOverwrittenSize ()
+{
+    // The valid values are at least 9, with 8 padding bytes, and at most a
+    // few alignment units, also when the chunk is larger than the value.
+    const unsigned char values[] = { 0, 1, 8, 'z', 0x7f, 0x80, 0xff };
+    const std::size_t sizes[] = { 2, 40 };
+    for (std::size_t units : sizes)
+    {
+        for (unsigned char value : values)
+        {
+            checkOverwrittenSize (units, value, 1, [] (RecordingContext& memCtx, void* ptr) {
+                memCtx.deallocate (ptr);
+            });
+            checkOverwrittenSize (units, value, 0, [] (RecordingContext& memCtx, void* ptr) {
+                memCtx.getSize (ptr);
+            });
+            checkOverwrittenSize (units, value, 1, [] (RecordingContext& memCtx, void* ptr) {
+                memCtx.reallocate (ptr, 5000);
+            });
+            checkOverwrittenSize (units, value, 1, [] (RecordingContext& memCtx, void* ptr) {
+                memCtx.resizeInPlace (ptr, 1);
+            });
+            checkOverwrittenSize (units, value, 0, [] (RecordingContext& memCtx, void*) {
+                memCtx.forEachAllocation (ignoreAllocation);
+            });
+        }
+    }
+    return 0;
+}
+
+/** A logger that queries the context when it gets an error. */
+struct QueryingLogger : public RecordingLogger
+{
+    typedef cookmem::MemContext<cookmem::MmapArena, QueryingLogger> Context;
+
+    Context*    context = nullptr;
+    int         numFailedQueries = 0;
+
+    void
+    logError (void* userPtr, cookmem::MemError_et err, const char* msg, const char* file, int line)
+    {
+        RecordingLogger::logError (userPtr, err, msg, file, line);
+        context->getPool ().print ();
+        try
+        {
+            context->getSize (userPtr);
+        }
+        catch (const cookmem::Exception&)
+        {
+            ++numFailedQueries;
+        }
+        try
+        {
+            context->forEachAllocation (ignoreAllocation);
+        }
+        catch (const cookmem::Exception&)
+        {
+            ++numFailedQueries;
+        }
+    }
+};
+
+/** The queries must not report the same error to the logger again. */
+static int
+testQueryInLogError ()
+{
+    cookmem::MmapArena arena;
+    QueryingLogger logger;
+    QueryingLogger::Context memCtx (arena, logger, cookmem::MAX_PADDING_SIZE);
+    logger.context = &memCtx;
+
+    const std::size_t usable = 2 * cookmem::ALLOCATION_ALIGNMENT;
+    void* ptr = memCtx.allocate (usable - cookmem::MAX_PADDING_SIZE - 1);
+    ASSERT_NE (nullptr, ptr);
+    memset (ptr, 'z', usable);
+    bool thrown = false;
+    try
+    {
+        memCtx.deallocate (ptr);
+    }
+    catch (const cookmem::Exception& ex)
+    {
+        thrown = true;
+        ASSERT_EQ (cookmem::MEM_ERROR_PADDING, ex.getError ());
+    }
+    ASSERT_EQ (true, thrown);
+    ASSERT_EQ (1, logger.numErrors);
+    ASSERT_EQ (2, logger.numFailedQueries);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -291,6 +441,8 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testError3 ());
         ASSERT_EQ (0, testInvalidPaddingSize ());
         ASSERT_EQ (0, testLogError ());
+        ASSERT_EQ (0, testOverwrittenSize ());
+        ASSERT_EQ (0, testQueryInLogError ());
     }
     catch (const unittest::UnitTestException& ex)
     {
