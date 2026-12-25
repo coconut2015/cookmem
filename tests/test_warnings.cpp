@@ -16,7 +16,7 @@
 // Compiled with every warning enabled and warnings treated as errors (see
 // CMakeLists.txt), so that the CookMem headers stay free of warnings in the
 // programs that include them.  It instantiates both trees, the contexts,
-// the loggers, padding, the STL allocator, and create () and destroy ().
+// the loggers, padding, the STL allocators, and create () and destroy ().
 #include <vector>
 
 #include <cookmem.h>
@@ -55,6 +55,17 @@ test1 ()
     cookmem::Allocator<int> allocator (cachedCtx);
     std::vector<int, cookmem::Allocator<int>> values (allocator);
     values.push_back (1);
+
+    // Assigning these containers also assigns their allocators.  Compilers can
+    // leave out a warning inside a system header, so assign directly too.
+    typedef cookmem::Allocator<int, cookmem::TLSContextProvider<cookmem::CachedMemContext<>, AvlContext>> TLSAllocator;
+    std::vector<int, TLSAllocator> source (3, 1);
+    std::vector<int, TLSAllocator> target;
+    target = source;
+    TLSAllocator tlsAllocator;
+    tlsAllocator = source.get_allocator ();
+    ASSERT_EQ (true, tlsAllocator == target.get_allocator ());
+    ASSERT_EQ (std::size_t (3), target.size ());
 
     const AvlContext& constCtx = avlCtx;
     ASSERT_EQ (std::size_t (2000), constCtx.getLogger ().getStats ().getNumAllocations ());
