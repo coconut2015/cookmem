@@ -139,6 +139,42 @@ testAllocatorOperations ()
     return 0;
 }
 
+/**
+ * Containers return all of their memory to the context.
+ */
+static int
+testDeallocate ()
+{
+    typedef cookmem::SimpleMemContext<cookmem::MmapArena, cookmem::StatsLogger> Context;
+    typedef cookmem::Allocator<int, cookmem::MemContextProvider<Context> > IntAllocator;
+    Context context;
+    const cookmem::MemStatistics& stats = context.getLogger ().getStats ();
+
+    // Keeps a segment in use, since the statistics count everything as
+    // deallocated when the last segment is released.
+    void* ptr = context.allocate (100);
+    ASSERT_NE (nullptr, ptr);
+    const std::size_t allocated = stats.getCurrentAllocated ();
+
+    {
+        IntAllocator allocator (context);
+        std::vector<int, IntAllocator> values (allocator);
+        std::list<int, IntAllocator> linkedValues (allocator);
+        for (int i = 0; i < 1000; ++i)
+        {
+            values.push_back (i);
+            linkedValues.push_back (i);
+        }
+        ASSERT_EQ (true, stats.getCurrentAllocated () > allocated);
+    }
+
+    ASSERT_EQ (allocated, stats.getCurrentAllocated ());
+    ASSERT_EQ (stats.getNumAllocations () - 1, stats.getNumDeallocations ());
+    context.validate ();
+    context.deallocate (ptr);
+    return 0;
+}
+
 static int
 testStaticProvider ()
 {
@@ -399,6 +435,7 @@ main ()
     {
         ASSERT_EQ (0, test1 ());
         ASSERT_EQ (0, testAllocatorOperations ());
+        ASSERT_EQ (0, testDeallocate ());
         ASSERT_EQ (0, testStaticProvider ());
         ASSERT_EQ (0, testScopedTLSContext ());
         ASSERT_EQ (0, testScopedSharedArena ());
