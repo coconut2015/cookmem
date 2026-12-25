@@ -45,16 +45,18 @@ private:
         Node*           left;
         /** right child */
         Node*           right;
-        /**
-         * height of the node.  It must stay before next.  When a chunk is
-         * merged into the free chunk before it, its old size field can be in
-         * the place of next, but not of height.  The lowest bit of that field
-         * must stay 0 to detect a double free (see MemChunk::clearUsed () in
-         * pool.h).
-         */
-        std::int16_t    height;
         /** DLL of same sized nodes.  The prev pointer if height is -1 is left.*/
         Node*           next;
+        /**
+         * Always 0.  When a chunk is merged into the free chunk before it,
+         * its old size field can be in the place of padding and height.  The
+         * lowest bit of that field must stay 0 to detect a double free (see
+         * MemChunk::clearUsed () in pool.h).  It is in the first byte on
+         * little-endian platforms, so padding must be before height.
+         */
+        std::uint16_t   padding;
+        /** height of the node */
+        std::int16_t    height;
     };
 
     /**
@@ -104,6 +106,7 @@ public:
     {
         Node*   node = reinterpret_cast<Node*>(ptr);
         node->size = size;
+        node->padding = 0;
 
         if (m_root == nullptr)
         {
