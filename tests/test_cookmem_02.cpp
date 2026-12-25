@@ -279,6 +279,35 @@ test7 ()
     return 0;
 }
 
+/**
+ * A context that owns its arena and logger cannot be copied: the copy would
+ * use those of the other context.  A MemContext owns neither, so a new one
+ * can share them.
+ */
+template<class Context>
+static int
+testNotCopyable ()
+{
+    ASSERT_EQ (false, std::is_copy_constructible<Context>::value);
+    ASSERT_EQ (false, (std::is_constructible<Context, Context&>::value));
+    ASSERT_EQ (false, std::is_move_constructible<Context>::value);
+    ASSERT_EQ (false, std::is_copy_assignable<Context>::value);
+    ASSERT_EQ (false, std::is_move_assignable<Context>::value);
+    ASSERT_EQ (true, (std::is_constructible<Context, Context&, bool>::value));
+    return 0;
+}
+
+static int
+test8 ()
+{
+    ASSERT_EQ (0, testNotCopyable<cookmem::SimpleMemContext<> > ());
+    ASSERT_EQ (0, testNotCopyable<cookmem::CachedMemContext<> > ());
+
+    typedef cookmem::MemContext<cookmem::MmapArena, cookmem::NoActionMemLogger> MemCtx;
+    ASSERT_EQ (true, (std::is_constructible<MemCtx, MemCtx&>::value));
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -291,6 +320,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test5 ());
         ASSERT_EQ (0, test6 ());
         ASSERT_EQ (0, test7 ());
+        ASSERT_EQ (0, test8 ());
     }
     catch (const unittest::UnitTestException& ex)
     {

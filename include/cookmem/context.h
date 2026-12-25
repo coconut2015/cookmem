@@ -658,6 +658,14 @@ public:
     {
     }
 
+    /**
+     * A context cannot be copied or moved: the copy would use the arena and
+     * the logger inside the other context.  To share only the arena, use the
+     * constructor with shareArena.  The context that owns the arena must
+     * outlive the contexts that share it.
+     */
+    SimpleMemContext (const SimpleMemContext&) = delete;
+
     virtual ~SimpleMemContext ()
     {
     }
