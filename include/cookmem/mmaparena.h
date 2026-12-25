@@ -27,9 +27,11 @@
 /// @cond INTERNAL
 // windows.h defines macros such as min and max, and conflicts with a later
 // winsock2.h.  So that this does not affect programs that include CookMem,
-// declare the two functions needed here.  The types must be the same as in
-// windows.h: DWORD is unsigned long, which has 32 bits on every Windows
-// platform, but is a different type than std::uint32_t.
+// declare the two functions needed here.
+//
+// On Windows, unsigned long is always 32-bit, on 64-bit platforms too, and
+// DWORD is defined as unsigned long.  std::uint32_t has the same size, but is
+// a different type, so using it here would conflict with windows.h.
 extern "C"
 {
 #ifdef _WIN64
@@ -71,9 +73,11 @@ public:
      *          minimum segment size.  It should be noted that this value
      *          needs to be a multiple of 16.
      * @param   prot
-     *          protection flag.  The default is PAGE_READWRITE.
+     *          protection flag, passed to VirtualAlloc() as a 32-bit DWORD.
+     *          The default is PAGE_READWRITE.
      * @param   type
-     *          allocation type.  The default is MEM_RESERVE | MEM_COMMIT.
+     *          allocation type, passed to VirtualAlloc() as a 32-bit DWORD.
+     *          The default is MEM_RESERVE | MEM_COMMIT.
      */
     MmapArena (std::size_t minSize = DEFAULT_MIN_SEGMENT_SIZE, std::uint32_t prot = 0x04, std::uint32_t type = 0x3000)
       : m_minSize (minSize),
