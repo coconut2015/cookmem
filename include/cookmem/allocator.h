@@ -338,11 +338,11 @@ public:
      * Default constructor.  It is available only when the context provider
      * is default constructible, such as TLSContextProvider.
      */
-    template<class Provider = ContextProvider>
-    Allocator (
-        typename std::enable_if<
-            std::is_default_constructible<Provider>::value,
-            int>::type* = nullptr)
+    template<class Provider = ContextProvider,
+             typename std::enable_if<
+                 std::is_default_constructible<Provider>::value,
+                 int>::type = 0>
+    Allocator ()
     : m_provider ()
     {
     }

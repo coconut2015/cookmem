@@ -19,7 +19,9 @@
 #include <cstdint>
 #include <list>
 #include <limits>
+#include <memory>
 #include <new>
+#include <type_traits>
 #include <vector>
 
 #include "unittest.h"
@@ -366,6 +368,30 @@ testContainerSwap ()
     return 0;
 }
 
+/**
+ * Allocator is default constructible when its provider is, but nullptr does
+ * not convert to it.  Such a conversion makes calls ambiguous that work with
+ * std::allocator.
+ */
+static int
+testDefaultConstructor ()
+{
+    typedef cookmem::Allocator<int> ContextAllocator;
+    ASSERT_EQ (true, std::is_default_constructible<StaticIntAllocator>::value);
+    ASSERT_EQ (false, std::is_default_constructible<ContextAllocator>::value);
+    ASSERT_EQ (false, (std::is_constructible<StaticIntAllocator, std::nullptr_t>::value));
+    ASSERT_EQ (false, (std::is_convertible<std::nullptr_t, StaticIntAllocator>::value));
+
+    // Either 10 copies of nullptr, or 10 elements with an allocator made
+    // from nullptr.
+    typedef std::shared_ptr<int> Pointer;
+    typedef StaticIntAllocator::rebind<Pointer>::other PointerAllocator;
+    std::vector<Pointer, PointerAllocator> pointers (10, nullptr);
+    ASSERT_EQ (std::size_t (10), pointers.size ());
+    ASSERT_EQ (true, pointers.front () == nullptr);
+    return 0;
+}
+
 int
 main ()
 {
@@ -380,6 +406,7 @@ main ()
         ASSERT_EQ (0, test3 ());
         ASSERT_EQ (0, testContainerSwap ());
         ASSERT_EQ (0, testAlignment ());
+        ASSERT_EQ (0, testDefaultConstructor ());
     }
     catch (const unittest::UnitTestException& ex)
     {
