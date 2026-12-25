@@ -233,8 +233,8 @@ private:
  *
  * Do not assign or swap a container that uses the context of the scope
  * through a TLSContextProvider to one that outlives the scope, since that
- * container would then use the context of the scope too.  See \ref behavior "Detailed Behavior" for how to keep a
- * result.
+ * container would then use the context of the scope too.
+ * See \ref behavior "Detailed Behavior" for how to keep a result.
  */
 template<class Context, class Tag>
 class TLSContextScope
