@@ -17,7 +17,26 @@
 #define COOK_MMAP_MEM_ARENA_H
 
 #ifdef _WIN32
+#ifdef WINAPI_FAMILY
+// In Windows Store (UWP) apps, windows.h defines VirtualAlloc differently.
 #include <windows.h>
+#else   // WINAPI_FAMILY
+/// @cond INTERNAL
+// windows.h defines macros such as min and max, and conflicts with a later
+// winsock2.h.  So that this does not affect programs that include CookMem,
+// declare the two functions needed here with the same types as windows.h.
+extern "C"
+{
+#ifdef _WIN64
+__declspec (dllimport) void* __stdcall VirtualAlloc (void*, unsigned long long, unsigned long, unsigned long);
+__declspec (dllimport) int __stdcall VirtualFree (void*, unsigned long long, unsigned long);
+#else   // _WIN64
+__declspec (dllimport) void* __stdcall VirtualAlloc (void*, unsigned long, unsigned long, unsigned long);
+__declspec (dllimport) int __stdcall VirtualFree (void*, unsigned long, unsigned long);
+#endif  // _WIN64
+}
+/// @endcond
+#endif  // WINAPI_FAMILY
 #else   // _WIN32
 #include <sys/mman.h>
 #endif  // _WIN32
@@ -47,11 +66,11 @@ public:
      *          minimum segment size.  It should be noted that this value
      *          needs to be a multiple of 16.
      * @param   prot
-     *          protection flag
+     *          protection flag.  The default is PAGE_READWRITE.
      * @param   type
-     *          allocation type
+     *          allocation type.  The default is MEM_RESERVE | MEM_COMMIT.
      */
-    MmapArena (std::size_t minSize = DEFAULT_MIN_SEGMENT_SIZE, DWORD prot = PAGE_READWRITE, DWORD type = ( MEM_RESERVE | MEM_COMMIT ))
+    MmapArena (std::size_t minSize = DEFAULT_MIN_SEGMENT_SIZE, unsigned long prot = 0x04, unsigned long type = 0x3000)
       : m_minSize (minSize),
         m_prot (prot),
         m_type (type)
@@ -86,7 +105,8 @@ public:
     bool
     freeSegment (void* ptr, std::size_t)
     {
-        return VirtualFree (ptr, 0, MEM_RELEASE) == 0;
+        const unsigned long memRelease = 0x8000;    // MEM_RELEASE
+        return VirtualFree (ptr, 0, memRelease) == 0;
     }
 
     /**
@@ -99,9 +119,9 @@ public:
     }
 
 private:
-    std::size_t m_minSize;
-    DWORD       m_prot;
-    DWORD       m_type;
+    std::size_t     m_minSize;
+    unsigned long   m_prot;
+    unsigned long   m_type;
 };
 #else   // _WIN32
 /**
