@@ -69,6 +69,18 @@ cmake --build .
 ctest
 ```
 
+Visual Studio and other generators that support several configurations ignore
+`CMAKE_BUILD_TYPE`.  With them, select the configuration when you build and
+test:
+
+```bash
+mkdir build
+cd build
+cmake ..
+cmake --build . --config Release
+ctest -C Release
+```
+
 Pass `-DCOVERAGE=1` for code coverage (with a `Debug` build) or
 `-DBUILD_DOC=1` for documentation.
 
