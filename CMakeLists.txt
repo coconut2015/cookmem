@@ -305,6 +305,13 @@ add_executable(test_cookmem_walk
 add_test(NAME test_cookmem_walk
 	COMMAND test_cookmem_walk)
 
+# .. test_releaseall
+add_executable(test_releaseall
+	tests/test_releaseall.cpp)
+
+add_test(NAME test_releaseall
+	COMMAND test_releaseall)
+
 # .. test_memresource, which needs C++17 for std::pmr
 add_executable(test_memresource
 	tests/test_memresource.cpp)
