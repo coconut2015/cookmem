@@ -7,14 +7,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
+# Do not cancel a deployment that has started.
 concurrency:
   group: gh-pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  build:
     # Ubuntu 26.04 has Doxygen 1.15.  The 1.9.8 of Ubuntu 24.04 leaves the
     # ** of bold text that starts with a code span, such as **`mallopt`**.
     runs-on: ubuntu-26.04
@@ -33,9 +34,22 @@ jobs:
           chmod +x ./make.sh
           ./make.sh docs
 
-      - name: Deploy to gh-pages
-        uses: peaceiris/actions-gh-pages@v4
+      - name: Upload documentation
+        uses: actions/upload-pages-artifact@v5
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: gh-pages
-          publish_dir: ./docs
+          path: docs
+
+  # Needs "GitHub Actions" as the source in the Pages settings of the repository.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
