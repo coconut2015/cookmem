@@ -16,6 +16,9 @@
 #ifndef COOK_MMAP_MEM_ARENA_H
 #define COOK_MMAP_MEM_ARENA_H
 
+#include <cstddef>
+#include <cstdint>
+
 #ifdef _WIN32
 #ifdef WINAPI_FAMILY
 // In Windows Store (UWP) apps, windows.h defines VirtualAlloc differently.
@@ -24,7 +27,9 @@
 /// @cond INTERNAL
 // windows.h defines macros such as min and max, and conflicts with a later
 // winsock2.h.  So that this does not affect programs that include CookMem,
-// declare the two functions needed here with the same types as windows.h.
+// declare the two functions needed here.  The types must be the same as in
+// windows.h: DWORD is unsigned long, which has 32 bits on every Windows
+// platform, but is a different type than std::uint32_t.
 extern "C"
 {
 #ifdef _WIN64
@@ -70,7 +75,7 @@ public:
      * @param   type
      *          allocation type.  The default is MEM_RESERVE | MEM_COMMIT.
      */
-    MmapArena (std::size_t minSize = DEFAULT_MIN_SEGMENT_SIZE, unsigned long prot = 0x04, unsigned long type = 0x3000)
+    MmapArena (std::size_t minSize = DEFAULT_MIN_SEGMENT_SIZE, std::uint32_t prot = 0x04, std::uint32_t type = 0x3000)
       : m_minSize (minSize),
         m_prot (prot),
         m_type (type)
@@ -105,7 +110,7 @@ public:
     bool
     freeSegment (void* ptr, std::size_t)
     {
-        const unsigned long memRelease = 0x8000;    // MEM_RELEASE
+        const std::uint32_t memRelease = 0x8000;    // MEM_RELEASE
         return VirtualFree (ptr, 0, memRelease) == 0;
     }
 
@@ -120,8 +125,8 @@ public:
 
 private:
     std::size_t     m_minSize;
-    unsigned long   m_prot;
-    unsigned long   m_type;
+    std::uint32_t   m_prot;
+    std::uint32_t   m_type;
 };
 #else   // _WIN32
 /**
