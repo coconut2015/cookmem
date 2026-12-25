@@ -193,11 +193,11 @@ test5 ()
 static int
 test6 ()
 {
-    cookmem::MallocArena arena (256);
+    cookmem::MallocArena arena (272);
     cookmem::NoActionMemLogger logger;
     cookmem::MemContext<cookmem::MallocArena, cookmem::NoActionMemLogger> memCtx (arena, logger);
 
-    memCtx.getPool ().setFootprintLimit (256);
+    memCtx.getPool ().setFootprintLimit (272);
     memCtx.setTrimEmptySegmentsInterval (100);
 
     void* first = memCtx.allocate (8);

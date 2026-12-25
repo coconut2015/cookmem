@@ -377,9 +377,15 @@ private:
          */
         size_type   m_size;
         /**
-         * SLL of segments.
+         * DLL of segments, so that a segment can be released without walking
+         * the list.
          */
         MemSegment* m_next;
+        MemSegment* m_prev;
+        /**
+         * Not used.  It keeps the first user pointer aligned.
+         */
+        size_type   m_reserved;
         /**
          * A simple padding of value 0 with used bit set.  This is to make
          * sure the prevFootSize of memory chunk is 0 and stop the free memory
@@ -399,10 +405,11 @@ private:
         init (size_type segSize)
         {
             m_size = segSize;
+            m_reserved = 0;
             m_pad = MemChunk::BIT_USED;
 
-            // We do not initiate m_next since it will be assigned
-            // by the caller anyways.
+            // We do not initiate m_next and m_prev since they will be
+            // assigned by the caller anyways.
 
             size_type  chunkSize = getMaxChunkSize ();
             MemChunk* chunk = getFirstChunk ();
@@ -451,6 +458,18 @@ private:
         setNext (MemSegment* seg)
         {
             m_next = seg;
+        }
+
+        MemSegment*
+        getPrev () const
+        {
+            return m_prev;
+        }
+
+        void
+        setPrev (MemSegment* seg)
+        {
+            m_prev = seg;
         }
 
         size_type
@@ -1209,8 +1228,11 @@ public:
         }
 
         MemSegment* seg = m_segList;
+        MemSegment* prevSeg = nullptr;
         while (seg)
         {
+            COOKMEM_ASSERT (seg->getPrev () == prevSeg);
+
             // An arena can return a segment of any size.  The chunks only use
             // a multiple of the alignment (see getMaxChunkSize ()).
             size_type   remainSize = seg->getSize () & ~ALIGN_MASK;
@@ -1248,7 +1270,9 @@ public:
                             chunk == firstChunk);
             // Only used by the assertions, which release builds omit.
             (void) remainSize;
+            (void) prevSeg;
 
+            prevSeg = seg;
             seg = seg->getNext ();
         }
     }
@@ -1485,12 +1509,10 @@ private:
     {
         m_logger.logTrimEmptySegments ();
         MemSegment* seg = m_segList;
-        MemSegment* prevSeg = nullptr;
         while (seg)
         {
             MemSegment* nextSeg = seg->getNext ();
 
-            size_type   segSize = seg->getSize ();
             MemChunk*   firstChunk = seg->getFirstChunk ();
             if (!firstChunk->isUsed () &&
                 firstChunk->getChunkSize () == seg->getMaxChunkSize ())
@@ -1500,24 +1522,7 @@ private:
                 //
                 // If users want to keep the segment around for caching, they
                 // can always use CacheMemArena.
-                removeChunk (firstChunk);
-
-                m_footprint -= segSize;
-                m_logger.logFreeSegment (seg, segSize);
-                m_arena.freeSegment (seg, segSize);
-
-                if (prevSeg == nullptr)
-                {
-                    m_segList = nextSeg;
-                }
-                if (prevSeg != nullptr)
-                {
-                    prevSeg->setNext (nextSeg);
-                }
-            }
-            else
-            {
-                prevSeg = seg;
+                releaseSegment (firstChunk);
             }
             seg = nextSeg;
         }
@@ -1553,19 +1558,20 @@ private:
         COOKMEM_ASSERT (seg->getFirstChunk () == chunk &&
                         chunk->getChunkSize () == seg->getMaxChunkSize ());
 
-        MemSegment* prevSeg = nullptr;
-        for (MemSegment* s = m_segList; s != seg; s = s->getNext ())
-        {
-            COOKMEM_ASSERT (s != nullptr);
-            prevSeg = s;
-        }
+        MemSegment* prevSeg = seg->getPrev ();
+        MemSegment* nextSeg = seg->getNext ();
         if (prevSeg == nullptr)
         {
-            m_segList = seg->getNext ();
+            COOKMEM_ASSERT (m_segList == seg);
+            m_segList = nextSeg;
         }
         else
         {
-            prevSeg->setNext (seg->getNext ());
+            prevSeg->setNext (nextSeg);
+        }
+        if (nextSeg != nullptr)
+        {
+            nextSeg->setPrev (prevSeg);
         }
 
         removeChunk (chunk);
@@ -1991,16 +1997,13 @@ private:
 
             MemChunk* chunk = seg->init (segSize);
 
-            if (m_segList == nullptr)
+            seg->setPrev (nullptr);
+            seg->setNext (m_segList);
+            if (m_segList != nullptr)
             {
-                m_segList = seg;
-                seg->setNext (nullptr);
+                m_segList->setPrev (seg);
             }
-            else
-            {
-                seg->setNext (m_segList);
-                m_segList = seg;
-            }
+            m_segList = seg;
 
             return splitChunk (chunk, chunkSize);
         }
