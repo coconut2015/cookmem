@@ -45,10 +45,16 @@ private:
         Node*           left;
         /** right child */
         Node*           right;
+        /**
+         * height of the node.  It must stay before next.  When a chunk is
+         * merged into the free chunk before it, its old size field can be in
+         * the place of next, but not of height.  The lowest bit of that field
+         * must stay 0 to detect a double free (see MemChunk::clearUsed () in
+         * pool.h).
+         */
+        std::int16_t    height;
         /** DLL of same sized nodes.  The prev pointer if height is -1 is left.*/
         Node*           next;
-        /** height of the node */
-        std::int16_t    height;
     };
 
     /**
