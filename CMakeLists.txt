@@ -203,6 +203,12 @@ add_executable(test_cookmem_04
 add_test(NAME test_cookmem_04
 	COMMAND test_cookmem_04)
 
+add_executable(test_cookmem_segments
+	tests/test_cookmem_segments.cpp)
+
+add_test(NAME test_cookmem_segments
+	COMMAND test_cookmem_segments)
+
 add_executable(test_cookmem_error_01
 	tests/test_cookmem_error_01.cpp)
 

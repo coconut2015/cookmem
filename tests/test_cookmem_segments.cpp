@@ -1,0 +1,252 @@
+/*
+ * Copyright (c) 2026 Heng Yuan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+// Tests for releasing single segments of a memory context with many segments.
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+
+#include <cookmem.h>
+#include "unittest.h"
+
+/**
+ * An arena that hands out segments of exactly the requested size from one
+ * buffer, one after another, and does nothing to free them.  The time to free
+ * an allocation is then only the time that the memory pool needs.
+ */
+class BufferArena
+{
+public:
+    BufferArena (std::size_t size)
+    : m_buffer (size / sizeof (Unit)),
+      m_used (0)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        std::size_t count = (size + sizeof (Unit) - 1) / sizeof (Unit);
+        if (count > m_buffer.size () - m_used)
+        {
+            return nullptr;
+        }
+        void* ptr = &m_buffer[m_used];
+        m_used += count;
+        size = count * sizeof (Unit);
+        return ptr;
+    }
+
+    bool
+    freeSegment (void*, std::size_t)
+    {
+        return false;
+    }
+
+    void
+    releaseAll ()
+    {
+    }
+
+private:
+    struct alignas (cookmem::ALLOCATION_ALIGNMENT) Unit
+    {
+        char data[cookmem::ALLOCATION_ALIGNMENT];
+    };
+
+    std::vector<Unit>   m_buffer;
+    std::size_t         m_used;
+};
+
+typedef cookmem::MemContext<BufferArena, cookmem::NoActionMemLogger> BufferContext;
+
+/** The size of the allocations.  Each one gets a segment of its own. */
+static const std::size_t ALLOC_SIZE = 512;
+
+/**
+ * Free many allocations that each have a segment.
+ *
+ * @param   oldestFirst
+ *          whether to free the oldest allocation first, or the newest.
+ * @return  the time in seconds that freeing took.
+ */
+static double
+timeFree (bool oldestFirst)
+{
+    const std::size_t count = 20000;
+    BufferArena arena (count * (ALLOC_SIZE + 128));
+    cookmem::NoActionMemLogger logger;
+    BufferContext memCtx (arena, logger);
+    memCtx.setImmediateReleaseThreshold (1);
+    memCtx.setTrimEmptySegmentsInterval (~static_cast<std::size_t> (0));
+
+    std::vector<void*> ptrs (count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        ptrs[i] = memCtx.allocate (ALLOC_SIZE);
+        ASSERT_NE (nullptr, ptrs[i]);
+    }
+    if (!oldestFirst)
+    {
+        std::reverse (ptrs.begin (), ptrs.end ());
+    }
+
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now ();
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        memCtx.deallocate (ptrs[i]);
+    }
+    std::chrono::duration<double> elapsed = std::chrono::steady_clock::now () - start;
+    ASSERT_EQ (0u, memCtx.getFootprint ());
+    return elapsed.count ();
+}
+
+/**
+ * The time to release a segment does not depend on how many segments were
+ * obtained after it.  Walking the list of segments made freeing the oldest
+ * allocation first hundreds of times slower than freeing the newest first.
+ */
+static int
+testReleaseTime ()
+{
+    double oldestFirst = timeFree (true);
+    double newestFirst = timeFree (false);
+    // Use the best of a few runs, since other programs can slow down any run.
+    for (int i = 0; i < 4; ++i)
+    {
+        oldestFirst = (std::min) (oldestFirst, timeFree (true));
+        newestFirst = (std::min) (newestFirst, timeFree (false));
+    }
+    std::cout << "oldest first: " << oldestFirst << " s, newest first: " << newestFirst << " s" << std::endl;
+    ASSERT_EQ (true, oldestFirst < newestFirst * 20);
+    return 0;
+}
+
+/**
+ * Release segments at the start, in the middle and at the end of the list of
+ * segments, in every order.
+ *
+ * @param   immediate
+ *          whether deallocate () releases the segments, or a trimming pass.
+ */
+static int
+testReleaseOrder (bool immediate)
+{
+    std::vector<std::size_t> order;
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        order.push_back (i);
+    }
+
+    do
+    {
+        BufferArena arena (16 * (ALLOC_SIZE + 128));
+        cookmem::NoActionMemLogger logger;
+        BufferContext memCtx (arena, logger);
+        memCtx.setImmediateReleaseThreshold (immediate ? 1 : 0);
+        memCtx.setTrimEmptySegmentsInterval (immediate ? ~static_cast<std::size_t> (0) : 1);
+
+        std::vector<void*> ptrs;
+        for (std::size_t i = 0; i < order.size (); ++i)
+        {
+            ptrs.push_back (memCtx.allocate (ALLOC_SIZE));
+            ASSERT_NE (nullptr, ptrs.back ());
+        }
+        const std::size_t segmentSize = memCtx.getFootprint () / order.size ();
+
+        for (std::size_t i = 0; i < order.size (); ++i)
+        {
+            memCtx.deallocate (ptrs[order[i]]);
+            memCtx.validate ();
+            ASSERT_EQ ((order.size () - i - 1) * segmentSize, memCtx.getFootprint ());
+            for (std::size_t j = 0; j < order.size (); ++j)
+            {
+                ASSERT_EQ (j > i, memCtx.contains (ptrs[order[j]]));
+            }
+        }
+
+        // The context can still get a new segment.
+        ASSERT_NE (nullptr, memCtx.allocate (ALLOC_SIZE));
+        memCtx.validate ();
+        ASSERT_EQ (segmentSize, memCtx.getFootprint ());
+    }
+    while (std::next_permutation (order.begin (), order.end ()));
+    return 0;
+}
+
+/**
+ * One trimming pass releases every empty segment and keeps the others, for
+ * every combination of empty segments.
+ */
+static int
+testTrim ()
+{
+    const std::size_t count = 5;
+    for (unsigned int emptyMask = 1; emptyMask < (1u << count); ++emptyMask)
+    {
+        BufferArena arena (count * (ALLOC_SIZE + 128));
+        cookmem::NoActionMemLogger logger;
+        BufferContext memCtx (arena, logger);
+        memCtx.setImmediateReleaseThreshold (0);
+
+        std::vector<void*> ptrs;
+        std::size_t numEmpty = 0;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            ptrs.push_back (memCtx.allocate (ALLOC_SIZE));
+            ASSERT_NE (nullptr, ptrs.back ());
+            numEmpty += (emptyMask >> i) & 1;
+        }
+        const std::size_t segmentSize = memCtx.getFootprint () / count;
+
+        // The last deallocation runs the trimming pass.
+        memCtx.setTrimEmptySegmentsInterval (numEmpty);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (((emptyMask >> i) & 1) != 0)
+            {
+                ASSERT_EQ (count * segmentSize, memCtx.getFootprint ());
+                memCtx.deallocate (ptrs[i]);
+            }
+        }
+        memCtx.validate ();
+        ASSERT_EQ ((count - numEmpty) * segmentSize, memCtx.getFootprint ());
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            ASSERT_EQ (((emptyMask >> i) & 1) == 0, memCtx.contains (ptrs[i]));
+        }
+    }
+    return 0;
+}
+
+int
+main (int argc, const char* argv[])
+{
+    try
+    {
+        ASSERT_EQ (0, testReleaseOrder (true));
+        ASSERT_EQ (0, testReleaseOrder (false));
+        ASSERT_EQ (0, testTrim ());
+        ASSERT_EQ (0, testReleaseTime ());
+    }
+    catch (const unittest::UnitTestException& ex)
+    {
+        std::cout << "Assertion failed at " << ex.getFile () << ":" << ex.getLine () << std::endl;
+        return 1;
+    }
+    return 0;
+}

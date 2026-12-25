@@ -75,13 +75,14 @@ always matching the header.
 ### Segments
 
 The pool obtains memory from the arena in **segments**, and keeps them in a
-singly linked list.  A segment looks like this:
+doubly linked list.  A segment looks like this:
 
-    +--------+--------+-------------+--------------------+-------------+
-    | m_size | m_next | m_pad       | chunks ...         | fence chunk |
-    +--------+--------+-------------+--------------------+-------------+
-                      ^ first chunk header
+    +--------+--------+--------+------------+-------+------------+-------------+
+    | m_size | m_next | m_prev | m_reserved | m_pad | chunks ... | fence chunk |
+    +--------+--------+--------+------------+-------+------------+-------------+
+                                            ^ first chunk header
 
+* `m_reserved` is not used.  It keeps the first user pointer aligned.
 * `m_pad` is the `m_prevFootSize` of the first chunk.  It is set to "used,
   size 0", so the first chunk never tries to merge with memory before it.
 * The fence chunk at the end has `m_size` set to "used", so the last chunk
@@ -94,7 +95,7 @@ round that up, for example to its minimum segment size
 the start of the segment, and the rest becomes a free chunk.
 
 Segments must be aligned to cookmem::ALLOCATION_ALIGNMENT.  The header before
-the first user pointer is four words, so an aligned segment gives aligned
+the first user pointer is six words, so an aligned segment gives aligned
 user pointers, and chunk sizes keep every later pointer aligned.  mmap and
 VirtualAlloc return page-aligned memory, `malloc` returns memory aligned to
 at least two words, and cookmem::FixedArena advances a misaligned buffer to
@@ -279,7 +280,7 @@ walked, since that changes the chunks while they are walked.
   its own, so this is similar to how dlmalloc unmaps requests above its mmap
   threshold.  The threshold can be changed, or set to 0 to disable this, with
   `setImmediateReleaseThreshold ()`.  The segment is found from its first
-  chunk, and is unlinked from the segment list by walking the list.
+  chunk, and is unlinked without walking the segment list.
 * `releaseAll ()` returns every segment of the context to its arena at once,
   and `releaseAllToSystem ()` also tells the arena to release segments it has
   cached (see \ref behavior "Detailed Behavior").
