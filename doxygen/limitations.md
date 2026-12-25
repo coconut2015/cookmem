@@ -30,6 +30,17 @@ cookmem::Allocator uses `allocateAligned ()` automatically for types that
 require a larger alignment, such as types declared with `alignas(64)`, and
 so does cookmem::MemResource for requests with a larger alignment.
 
+### Polymorphic Types without RTTI
+
+`destroy ()` accepts a pointer to a base class, so for a polymorphic type it
+has to find the start of the object.  With the Microsoft ABI, which MSVC and
+clang-cl use, this needs RTTI, which is on by default.  If it is turned off
+with `/GR-`, calling `destroy ()` for a polymorphic type is a compile error.
+Call the destructor and then `deallocate ()` with the pointer that `create ()`
+returned instead.  Unlike `destroy ()`, this does not free the memory if the
+destructor throws, unless your code handles that.  GCC and Clang on Linux and
+macOS do not need RTTI for `destroy ()`.
+
 ### Best-Effort Error Detection
 
 The checks for memory errors are designed to be cheap, so they cannot catch

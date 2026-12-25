@@ -244,6 +244,34 @@ add_executable(test_create
 add_test(NAME test_create
 	COMMAND test_create)
 
+# .. test_destroy_no_rtti: create () and destroy () with RTTI turned off.
+add_executable(test_destroy_no_rtti
+	tests/test_destroy_no_rtti.cpp)
+if (MSVC)
+	target_compile_options(test_destroy_no_rtti PRIVATE /GR-)
+else ()
+	target_compile_options(test_destroy_no_rtti PRIVATE -fno-rtti)
+endif ()
+
+add_test(NAME test_destroy_no_rtti
+	COMMAND test_destroy_no_rtti)
+
+# With the Microsoft ABI, destroy () of a polymorphic type must not compile
+# without RTTI.  The test builds this target and looks for the error message.
+if (MSVC)
+	add_executable(test_destroy_no_rtti_error EXCLUDE_FROM_ALL
+		tests/test_destroy_no_rtti.cpp)
+	target_compile_options(test_destroy_no_rtti_error PRIVATE /GR-)
+	target_compile_definitions(test_destroy_no_rtti_error PRIVATE
+		COOKMEM_TEST_POLYMORPHIC=1)
+
+	add_test(NAME test_destroy_no_rtti_error
+		COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+			--target test_destroy_no_rtti_error --config $<CONFIG>)
+	set_tests_properties(test_destroy_no_rtti_error PROPERTIES
+		PASS_REGULAR_EXPRESSION "error[^\n]*of a polymorphic type needs RTTI")
+endif ()
+
 # .. test_warnings: the headers must compile without warnings, with every
 # warning enabled and treated as an error.
 add_executable(test_warnings

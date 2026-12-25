@@ -229,7 +229,8 @@ public:
      * bytes, the program ends with std::terminate.
      *
      * A pointer to a polymorphic base class works, as with delete, when the
-     * destructor is virtual.
+     * destructor is virtual.  With MSVC and clang-cl, destroying an object of a
+     * polymorphic type needs RTTI, and does not compile with /GR-.
      *
      * @param   ptr
      *          the object to destroy.  Nothing is done if it is nullptr.
@@ -553,6 +554,12 @@ private:
     static void*
     getObjectStart (U* ptr, std::true_type)
     {
+#if defined(_MSC_VER) && !defined(_CPPRTTI)
+        // The Microsoft ABI finds the start of the object through its RTTI
+        // data.  Without that data, the dynamic_cast below ends the program.
+        static_assert (!std::is_polymorphic<U>::value,
+                       "destroy () of a polymorphic type needs RTTI (/GR)");
+#endif
         return const_cast<void*> (dynamic_cast<const volatile void*> (ptr));
     }
 
