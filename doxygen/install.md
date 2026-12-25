@@ -48,7 +48,8 @@ find_package (cookmem 1.6 REQUIRED)
 
 If CookMem is not installed in a standard location, pass
 `-DCMAKE_PREFIX_PATH=/path/to/prefix` when you configure your project.  The
-version check accepts any release with the same major version.
+version check accepts the requested version and any later release with the same
+major version.
 
 With FetchContent and add_subdirectory, only the `cookmem::cookmem` target is
 created.  CookMem's tests, examples and performance tests are built only when
