@@ -132,8 +132,8 @@ rebalance the tree.
 
 The tree nodes, like the list links of small chunks, are stored inside the
 free chunks themselves, so the bins need no memory of their own.  The second
-word of a node is the size field of the chunk, so a node takes 7 words,
-which fits in the smallest large chunk.
+word of a node is the size field of the chunk, so a node takes up to
+7 words, which fits in the smallest large chunk.
 
 ### The Designated Victim
 
@@ -325,6 +325,43 @@ check that the header matches the footer kept by the next chunk.
 neighbors.  If the chunk is merged into the free chunk before it, its header
 is left inside the merged chunk, and the cleared bit still makes a second
 free fail.
+
+Unless the merged chunk is or becomes the designated victim, or grows in place,
+it is then added to a bin, which writes list links or a tree node into it (see
+Bins above).  These must not set the used bit again.  The list links of a small
+chunk end before any old header, since a chunk has at least 4 words, but a tree
+node takes up to 7 words.  If the free chunk in front had the smallest size,
+the old header is in words 4 and 5 of the merged chunk, inside the node:
+
+| Word | Red-black tree node   | AVL tree node       | Old header at word 4    |
+|-----:|-----------------------|---------------------|-------------------------|
+| 0    | reserved              | reserved            |                         |
+| 1    | size                  | size                |                         |
+| 2    | left child, or prev   | left child, or prev |                         |
+| 3    | right child           | right child         |                         |
+| 4    | parent                | next                | `m_prevFootSize`        |
+| 5    | next                  | padding, height     | `m_size`, with used bit |
+| 6    | red flag, list flag   |                     |                         |
+
+Chunks of the same size are in a list, where word 2 is the previous node and
+the height of an AVL tree node is -1.
+
+Words 0 and 1 are the header of the merged chunk itself, so the tree leaves
+word 0 alone.  Chunk sizes are multiples of two words, so the size field of an
+old header is always in an odd word.  The only one inside a node, after the
+size of the merged chunk, is word 5, and its lowest bit must stay 0:
+
+* In the red-black tree node, word 5 is a pointer.  It is `nullptr` or the
+  address of an aligned chunk, so its lowest bit is 0.
+* In the AVL tree node, word 5 has the height, which can be odd.  An 8-bit
+  padding field that is always 0 comes before it.  On little-endian platforms
+  the used bit is in that field.  On big-endian platforms it is in the last
+  byte of the word, which the node does not write, so it stays cleared.  The
+  height also has 8 bits, which is enough because the tree is balanced.
+
+Words 4 and 6 can have any value.  They can only overlap the `m_prevFootSize`
+of an old header, and `deallocate ()` checks the used bit before it reads that
+field.  When changing the fields of a node, keep the lowest bit of word 5 at 0.
 
 The check is cheap, so it cannot catch every double free:
 
