@@ -376,10 +376,17 @@ public:
      * @param   other
      *          the allocator to copy.
      */
-    Allocator (const Allocator& other)
-    : m_provider (other.m_provider)
-    {
-    }
+    Allocator (const Allocator& other) = default;
+
+    /**
+     * Copy assignment.  The allocator then uses the memory context of the
+     * other allocator, if its context provider can be assigned.
+     *
+     * @param   other
+     *          the allocator to copy.
+     * @return  this allocator.
+     */
+    Allocator& operator= (const Allocator& other) = default;
 
     /**
      * Converting constructor from an allocator for a different object type.
