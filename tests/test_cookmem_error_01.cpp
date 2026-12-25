@@ -139,6 +139,43 @@ checkBound (int size)
     return 1;
 }
 
+/**
+ * When a freed chunk is merged into a small free chunk before it, its old
+ * header can be inside the tree node of the merged chunk.  A double free must
+ * still be detected.
+ */
+template<class TreeType>
+static int
+testDoubleFreeInTreeNode ()
+{
+    for (std::size_t size = 0; size <= 8 * cookmem::ALLOCATION_ALIGNMENT; size += cookmem::ALLOCATION_ALIGNMENT)
+    {
+        // The rest of the segment is the designated victim, so the merged
+        // chunk goes into a tree.
+        cookmem::SimpleMemContext<cookmem::MmapArena, cookmem::NoActionMemLogger, TreeType> memCtx;
+        void* ptr1 = memCtx.allocate (size);
+        void* ptr2 = memCtx.allocate (1000);
+        ASSERT_NE (nullptr, memCtx.allocate (16));
+
+        memCtx.deallocate (ptr1);
+        memCtx.deallocate (ptr2);
+        memCtx.validate ();
+
+        bool thrown = false;
+        try
+        {
+            memCtx.deallocate (ptr2);
+        }
+        catch (const cookmem::Exception& ex)
+        {
+            thrown = true;
+            ASSERT_EQ (cookmem::MEM_ERROR_DOUBLE_FREE, ex.getError ());
+        }
+        ASSERT_EQ (true, thrown);
+    }
+    return 0;
+}
+
 static int
 testError3 ()
 {
@@ -438,6 +475,8 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testDoubleFreeAfterMerge<cookmem::PtrRBTree> (100));
         ASSERT_EQ (0, testDoubleFreeAfterMerge<cookmem::PtrRBTree> (1000));
         ASSERT_EQ (0, testDoubleFreeAfterMerge<cookmem::PtrAVLTree> (1000));
+        ASSERT_EQ (0, testDoubleFreeInTreeNode<cookmem::PtrRBTree> ());
+        ASSERT_EQ (0, testDoubleFreeInTreeNode<cookmem::PtrAVLTree> ());
         ASSERT_EQ (0, testError3 ());
         ASSERT_EQ (0, testInvalidPaddingSize ());
         ASSERT_EQ (0, testLogError ());

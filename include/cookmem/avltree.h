@@ -47,8 +47,17 @@ private:
         Node*           right;
         /** DLL of same sized nodes.  The prev pointer if height is -1 is left.*/
         Node*           next;
-        /** height of the node */
-        std::int16_t    height;
+        /**
+         * Always 0.  When a chunk is merged into the free chunk before it,
+         * its old size field can be in the place of padding and height.  The
+         * lowest bit of that field must stay 0 to detect a double free (see
+         * MemChunk::clearUsed () in pool.h).  It is in the first byte on
+         * little-endian platforms, so padding must be before height.  On
+         * big-endian platforms, it is in a byte that the node does not use.
+         */
+        std::uint8_t    padding;
+        /** height of the node.  The tree is balanced, so it fits in 8 bits. */
+        std::int8_t     height;
     };
 
     /**
@@ -98,6 +107,7 @@ public:
     {
         Node*   node = reinterpret_cast<Node*>(ptr);
         node->size = size;
+        node->padding = 0;
 
         if (m_root == nullptr)
         {
@@ -436,13 +446,13 @@ public:
         printf ("}\n");
     }
 private:
-    inline static std::int16_t
-    getMax (std::int16_t a, std::int16_t b)
+    inline static std::int8_t
+    getMax (std::int8_t a, std::int8_t b)
     {
         return (a < b) ? b : a;
     }
 
-    inline static std::int16_t
+    inline static std::int8_t
     getHeight (const Node* node)
     {
         return node ? node->height : 0;
@@ -451,7 +461,7 @@ private:
     inline static void
     updateHeight (Node* node)
     {
-        node->height = getMax (getHeight (node->left), getHeight (node->right)) + 1;
+        node->height = static_cast<std::int8_t> (getMax (getHeight (node->left), getHeight (node->right)) + 1);
     }
 
     inline static void
@@ -489,7 +499,7 @@ private:
             Node* left = root->left;
             Node* right = root->right;
 
-            std::int16_t oldHeight = root->height;
+            std::int8_t oldHeight = root->height;
             int16_t diff = getHeight (left) - getHeight (right);
             if (diff > 1)
             {
