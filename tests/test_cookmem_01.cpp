@@ -689,6 +689,58 @@ test11 ()
     return 0;
 }
 
+/** An arena that returns segments a few bytes larger than requested. */
+class UnalignedSizeArena
+{
+public:
+    explicit UnalignedSizeArena (std::size_t extra)
+    : m_extra (extra)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        size += m_extra;
+        return malloc (size);
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t)
+    {
+        free (ptr);
+        return false;
+    }
+
+private:
+    std::size_t m_extra;
+};
+
+/**
+ * validate () accepts segments whose size is not a multiple of the
+ * alignment.  The pool does not use the bytes at the end.
+ */
+static int
+test12 ()
+{
+    for (std::size_t extra = 0; extra <= 2 * cookmem::ALLOCATION_ALIGNMENT; ++extra)
+    {
+        UnalignedSizeArena arena (extra);
+        cookmem::NoActionMemLogger logger;
+        cookmem::MemContext<UnalignedSizeArena, cookmem::NoActionMemLogger> memCtx (arena, logger);
+        void* first = memCtx.allocate (1000);
+        void* second = memCtx.allocate (5000);
+        ASSERT_NE (nullptr, first);
+        ASSERT_NE (nullptr, second);
+        memCtx.validate ();
+        memCtx.deallocate (first);
+        memCtx.validate ();
+        memCtx.deallocate (second);
+        memCtx.validate ();
+    }
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -705,6 +757,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test9 ());
         ASSERT_EQ (0, test10 ());
         ASSERT_EQ (0, test11 ());
+        ASSERT_EQ (0, test12 ());
     }
     catch (const unittest::UnitTestException& ex)
     {

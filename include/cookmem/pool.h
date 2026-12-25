@@ -1211,8 +1211,9 @@ public:
         MemSegment* seg = m_segList;
         while (seg)
         {
-            size_type   segSize = seg->getSize ();
-            size_type   remainSize = segSize;
+            // An arena can return a segment of any size.  The chunks only use
+            // a multiple of the alignment (see getMaxChunkSize ()).
+            size_type   remainSize = seg->getSize () & ~ALIGN_MASK;
 
             MemChunk*   firstChunk = seg->getFirstChunk ();
             MemChunk*   chunk = seg->getPastLastChunk ();
