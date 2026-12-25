@@ -285,6 +285,13 @@ endif ()
 add_test(NAME test_warnings
 	COMMAND test_warnings)
 
+# .. test_include: cookmem.h does not affect the code after it.
+add_executable(test_include
+	tests/test_include.cpp)
+
+add_test(NAME test_include
+	COMMAND test_include)
+
 # .. test_cookmem_walk
 add_executable(test_cookmem_walk
 	tests/test_cookmem_walk.cpp)

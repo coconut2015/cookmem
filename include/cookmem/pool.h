@@ -21,9 +21,9 @@
 #include <cstdio>
 #include <cstring>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif /* _WIN32 */
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif /* _MSC_VER */
 
 #include "config.h"
 #include "exception.h"
@@ -90,7 +90,7 @@ T left_bits(T x)
     I = NTREEBINS-1;\
   else {\
     unsigned int K;\
-    _BitScanReverse((DWORD *) &K, (DWORD) X);\
+    _BitScanReverse((unsigned long *) &K, (unsigned long) X);\
     I =  (BinIndexType)((K << 1) + ((S >> (K + (TREEBIN_SHIFT-1)) & 1)));\
   }\
 }
@@ -135,7 +135,7 @@ T left_bits(T x)
 #define cookmem_bit2treeIndex(X, I)\
 {\
   unsigned int J;\
-  _BitScanForward((DWORD *) &J, X);\
+  _BitScanForward((unsigned long *) &J, X);\
   I = (BinIndexType)J;\
 }
 

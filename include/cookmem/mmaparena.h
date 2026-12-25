@@ -16,8 +16,34 @@
 #ifndef COOK_MMAP_MEM_ARENA_H
 #define COOK_MMAP_MEM_ARENA_H
 
+#include <cstddef>
+#include <cstdint>
+
 #ifdef _WIN32
+#ifdef WINAPI_FAMILY
+// In Windows Store (UWP) apps, windows.h defines VirtualAlloc differently.
 #include <windows.h>
+#else   // WINAPI_FAMILY
+/// @cond INTERNAL
+// windows.h defines macros such as min and max, and conflicts with a later
+// winsock2.h.  So that this does not affect programs that include CookMem,
+// declare the two functions needed here.
+//
+// On Windows, unsigned long is always 32-bit, on 64-bit platforms too, and
+// DWORD is defined as unsigned long.  std::uint32_t has the same size, but is
+// a different type, so using it here would conflict with windows.h.
+extern "C"
+{
+#ifdef _WIN64
+__declspec (dllimport) void* __stdcall VirtualAlloc (void*, unsigned long long, unsigned long, unsigned long);
+__declspec (dllimport) int __stdcall VirtualFree (void*, unsigned long long, unsigned long);
+#else   // _WIN64
+__declspec (dllimport) void* __stdcall VirtualAlloc (void*, unsigned long, unsigned long, unsigned long);
+__declspec (dllimport) int __stdcall VirtualFree (void*, unsigned long, unsigned long);
+#endif  // _WIN64
+}
+/// @endcond
+#endif  // WINAPI_FAMILY
 #else   // _WIN32
 #include <sys/mman.h>
 #endif  // _WIN32
@@ -47,11 +73,13 @@ public:
      *          minimum segment size.  It should be noted that this value
      *          needs to be a multiple of 16.
      * @param   prot
-     *          protection flag
+     *          protection flag, passed to VirtualAlloc() as a 32-bit DWORD.
+     *          The default is PAGE_READWRITE.
      * @param   type
-     *          allocation type
+     *          allocation type, passed to VirtualAlloc() as a 32-bit DWORD.
+     *          The default is MEM_RESERVE | MEM_COMMIT.
      */
-    MmapArena (std::size_t minSize = DEFAULT_MIN_SEGMENT_SIZE, DWORD prot = PAGE_READWRITE, DWORD type = ( MEM_RESERVE | MEM_COMMIT ))
+    MmapArena (std::size_t minSize = DEFAULT_MIN_SEGMENT_SIZE, std::uint32_t prot = 0x04, std::uint32_t type = 0x3000)
       : m_minSize (minSize),
         m_prot (prot),
         m_type (type)
@@ -86,7 +114,8 @@ public:
     bool
     freeSegment (void* ptr, std::size_t)
     {
-        return VirtualFree (ptr, 0, MEM_RELEASE) == 0;
+        const std::uint32_t memRelease = 0x8000;    // MEM_RELEASE
+        return VirtualFree (ptr, 0, memRelease) == 0;
     }
 
     /**
@@ -99,9 +128,9 @@ public:
     }
 
 private:
-    std::size_t m_minSize;
-    DWORD       m_prot;
-    DWORD       m_type;
+    std::size_t     m_minSize;
+    std::uint32_t   m_prot;
+    std::uint32_t   m_type;
 };
 #else   // _WIN32
 /**
