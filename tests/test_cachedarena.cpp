@@ -618,9 +618,10 @@ testMixedSegments (std::size_t maxCachedSize)
                     usedSize -= segment.size;
                 }
 
+                ASSERT_EQ (arena.getTotalSize () - usedSize, cachedArena.getCachedSize ());
                 if (maxCachedSize != 0)
                 {
-                    ASSERT_EQ (true, arena.getTotalSize () - usedSize <= maxCachedSize);
+                    ASSERT_EQ (true, cachedArena.getCachedSize () <= maxCachedSize);
                 }
 
                 if (i == 500)
@@ -628,6 +629,7 @@ testMixedSegments (std::size_t maxCachedSize)
                     // Only the cached segments are returned.
                     cachedArena.releaseAll ();
                     ASSERT_EQ (usedSize, arena.getTotalSize ());
+                    ASSERT_EQ (true, cachedArena.getCachedSize () == 0);
                 }
             }
 
@@ -673,6 +675,7 @@ testMaxCachedSize ()
         ASSERT_NE (nullptr, segments[i]);
     }
     ASSERT_EQ (10 * SIZE, arena.getTotalSize ());
+    ASSERT_EQ (true, cachedArena.getCachedSize () == 0);
 
     // Segments in use do not count, and the cache can be exactly full.
     for (int i = 0; i < 3; ++i)
@@ -680,6 +683,7 @@ testMaxCachedSize ()
         ASSERT_EQ (false, cachedArena.freeSegment (segments[i], sizes[i]));
     }
     ASSERT_EQ (10 * SIZE, arena.getTotalSize ());
+    ASSERT_EQ (6 * SIZE, cachedArena.getCachedSize ());
 
     // The smallest ones are returned until the rest fits.
     ASSERT_EQ (false, cachedArena.freeSegment (segments[3], sizes[3]));

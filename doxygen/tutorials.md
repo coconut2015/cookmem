@@ -77,7 +77,8 @@ A small limit saves memory.  A large one can avoid requests to the system in a
 program that uses many large blocks, but if it is very large, the cache can keep
 growing when the requested sizes do.  Segments in use do not count.  A segment
 larger than the limit is not cached at all.  Contexts that share the arena share
-the limit, and 0 returns to the automatic limit.
+the limit, and 0 returns to the automatic limit.  `getCachedSize ()` returns the
+current total size of the cached segments, which helps to choose a limit.
 
 If the underlying arena cannot provide a new segment, cached segments are
 returned to it, smallest first, until it can.  A request that is too large in any

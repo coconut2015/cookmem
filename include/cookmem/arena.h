@@ -256,6 +256,18 @@ public:
     }
 
     /**
+     * Get the total size of the segments that are in the cache now.  Segments
+     * in use do not count.
+     *
+     * @return  the total size in bytes.
+     */
+    std::size_t
+    getCachedSize () const
+    {
+        return m_cachedSize;
+    }
+
+    /**
      * Allocate an arena segment.
      *
      * It first checks if there is a cached segment that could satisfy the request.
