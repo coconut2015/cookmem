@@ -26,10 +26,12 @@ jobs:
           - { name: GCC, cxx: g++ }
           - { name: Clang, cxx: clang++ }
         config: [Debug, Release]
-        # GCC on x64 is tested by CircleCI, with code coverage.
+        # Debug builds with GCC on x64 are tested by CircleCI, with code
+        # coverage.
         exclude:
           - arch: x64
             compiler: { name: GCC, cxx: g++ }
+            config: Debug
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
