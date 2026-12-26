@@ -956,8 +956,10 @@ public:
     /**
      * Resize memory without moving it, like realloc_in_place in dlmalloc.
      *
-     * Shrinking always succeeds, and the unused tail is freed.  Growing
-     * succeeds if the memory after the allocation is free and large enough.
+     * Shrinking always succeeds, and the unused tail is freed if it is large
+     * enough for a chunk.  Growing succeeds if there is enough unused space at
+     * the end of the memory chunk, or if the memory after the chunk is free and
+     * large enough.
      *
      * @param   ptr
      *          the current memory pointer.
@@ -1296,7 +1298,11 @@ public:
      *          A pointer.
      * @return  the allocation size.
      *          if the pointer is nullptr, the result is 0.
-     *          if the pointer is not used, the result is 0.
+     *          if the memory was freed, the result is 0 only as long as its
+     *          segment is not released and the memory is not reused.
+     *          Otherwise, the memory may not be readable anymore, and the
+     *          program can crash.  contains (ptr, true) is safe after the
+     *          segment is released.
      */
     size_type
     getUserSize (T* ptr)
