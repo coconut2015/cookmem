@@ -282,6 +282,11 @@ walked, since that changes the chunks while they are walked.
   the same idea as dlmalloc's `release_unused_segments`, which runs on a
   countdown of 4095 frees (`MAX_RELEASE_CHECK_RATE`).  The interval can be changed with
   `setTrimEmptySegmentsInterval ()`.
+* The pool also does this before it asks the arena for a new segment, if the
+  footprint is at least cookmem::DEFAULT_TRIM_FOOTPRINT (1 MB) and has doubled
+  from its lowest value since the last pass.  When the sizes of allocations grow
+  slowly, each freed segment is too small for the next allocation, and thousands
+  of them could pile up before enough deallocations.
 * When an allocation of at least
   cookmem::DEFAULT_IMMEDIATE_RELEASE_THRESHOLD (256 KB) is freed and its
   segment becomes entirely free, the segment is released right away instead

@@ -109,6 +109,10 @@ arena, which reduces the footprint.  As a result:
   more often.
 * cookmem::StatsLogger counts the trimming passes
   (`getNumTrimEmptySegments ()`).
+* A trimming pass also runs before the pool obtains a new segment, if the
+  footprint is at least cookmem::DEFAULT_TRIM_FOOTPRINT (1 MB) and has doubled
+  from its lowest value since the last pass.  The count of deallocations then
+  starts again.
 
 The exception is a large allocation.  When an allocation of at least
 cookmem::DEFAULT_IMMEDIATE_RELEASE_THRESHOLD (256 KB) is freed and its

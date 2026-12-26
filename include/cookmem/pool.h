@@ -628,6 +628,10 @@ private:
      */
     size_type       m_footprint;
     /**
+     * The smallest memory foot print since the last trimming pass.
+     */
+    size_type       m_trimFootprint;
+    /**
      * The largest memory foot print at some point of time.
      */
     size_type       m_maxFootprint;
@@ -674,6 +678,7 @@ public:
       m_smallLists (),
       m_largeTrees (),
       m_footprint (0),
+      m_trimFootprint (0),
       m_maxFootprint (0),
       m_storingExactSize (paddingSize != 0),
       m_padding (paddingSize),
@@ -743,6 +748,11 @@ public:
      * allocations.  After every interval deallocations, the segments that
      * are entirely free are released to the arena.  A smaller interval keeps
      * the footprint smaller, but releases and obtains segments more often.
+     *
+     * A pass also runs before a new segment is obtained if the footprint is at
+     * least DEFAULT_TRIM_FOOTPRINT and has doubled from its
+     * lowest value since the last pass.  The count of deallocations then
+     * starts again.
      *
      * @param   interval
      *          the number of deallocations between the passes.  The default
@@ -1369,6 +1379,7 @@ public:
         m_smallMap = 0;
         m_treeMap = 0;
         m_footprint = 0;
+        m_trimFootprint = 0;
         m_dv = nullptr;
         m_dvSize = 0;
         memset ((void*)m_largeTrees, 0, sizeof(m_largeTrees));
@@ -1508,7 +1519,7 @@ private:
     /**
      * Release segments that are entirely free.  This is called automatically
      * after every m_trimEmptySegmentsInterval deallocations (see
-     * setTrimEmptySegmentsInterval ()).
+     * setTrimEmptySegmentsInterval ()), and by arenaAlloc ().
      */
     void
     trimEmptySegments ()
@@ -1533,6 +1544,7 @@ private:
             seg = nextSeg;
         }
         m_numFrees = 0;
+        m_trimFootprint = m_footprint;
     }
 
     /**
@@ -1584,6 +1596,12 @@ private:
 
         size_type segSize = seg->getSize ();
         m_footprint -= segSize;
+        // A large segment that was only needed for a while must not delay the
+        // next trimming pass.
+        if (m_trimFootprint > m_footprint)
+        {
+            m_trimFootprint = m_footprint;
+        }
         m_logger.logFreeSegment (seg, segSize);
         m_arena.freeSegment (seg, segSize);
     }
@@ -2003,6 +2021,16 @@ private:
             //
             // However it is always good to have a check.
             return nullptr;
+        }
+
+        // The empty segments are too small for this request.  If sizes grow
+        // slowly, they are too small for the later ones too, and pile up until
+        // enough deallocations.  Waiting until the footprint has doubled keeps
+        // the number of passes small.
+        if (m_footprint >= DEFAULT_TRIM_FOOTPRINT &&
+            m_footprint / 2 >= m_trimFootprint)
+        {
+            trimEmptySegments ();
         }
 
         /*
