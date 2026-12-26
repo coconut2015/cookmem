@@ -298,6 +298,15 @@ add_executable(test_include
 add_test(NAME test_include
 	COMMAND test_include)
 
+# .. test_include_sdk: the same after a Windows header that sets WINAPI_FAMILY.
+if (MSVC)
+	add_executable(test_include_sdk
+		tests/test_include_sdk.cpp)
+
+	add_test(NAME test_include_sdk
+		COMMAND test_include_sdk)
+endif ()
+
 # .. test_cookmem_walk
 add_executable(test_cookmem_walk
 	tests/test_cookmem_walk.cpp)

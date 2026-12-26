@@ -21,6 +21,12 @@
 
 #ifdef _WIN32
 #ifdef WINAPI_FAMILY
+// Many Windows headers, such as strsafe.h, define WINAPI_FAMILY for desktop
+// programs too.  winapifamily.h defines the values to compare it with, and
+// nothing but macros for the API families.
+#include <winapifamily.h>
+#endif  // WINAPI_FAMILY
+#if defined(WINAPI_FAMILY) && WINAPI_FAMILY != WINAPI_FAMILY_DESKTOP_APP
 // In Windows Store (UWP) apps, windows.h defines VirtualAlloc differently.
 #include <windows.h>
 #else   // WINAPI_FAMILY
