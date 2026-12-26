@@ -13,7 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <cstring>
 #include <iostream>
+#include <map>
+#include <random>
+#include <vector>
 
 #include <cookmem.h>
 #include "unittest.h"
@@ -454,6 +458,182 @@ testFailedRequestLimit ()
     return 0;
 }
 
+/**
+ * An arena that remembers its segments, to check what is returned to it.  It
+ * rounds sizes up to pages, so that segments are larger than requested.
+ */
+class TrackingArena
+{
+public:
+    static const std::size_t PAGE_SIZE_BYTES = 4096;
+
+    TrackingArena ()
+    : m_totalSize (0),
+      m_numRequests (0),
+      m_numErrors (0)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        ++m_numRequests;
+        size = (size + PAGE_SIZE_BYTES - 1) / PAGE_SIZE_BYTES * PAGE_SIZE_BYTES;
+        void* ptr = m_arena.getSegment (size);
+        if (ptr != nullptr)
+        {
+            m_segments[ptr] = size;
+            m_totalSize += size;
+        }
+        return ptr;
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        if (!isSegment (ptr, size))
+        {
+            // Do not throw, since this can be called by a destructor.
+            ++m_numErrors;
+            return false;
+        }
+        m_segments.erase (ptr);
+        m_totalSize -= size;
+        return m_arena.freeSegment (ptr, size);
+    }
+
+    /** Check if there is a segment with exactly this address and size. */
+    bool
+    isSegment (void* ptr, std::size_t size) const
+    {
+        std::map<void*, std::size_t>::const_iterator iter = m_segments.find (ptr);
+        return iter != m_segments.end () && iter->second == size;
+    }
+
+    /** The total size of the segments that were not returned. */
+    std::size_t getTotalSize () const { return m_totalSize; }
+    /** The number of calls to getSegment (). */
+    int getNumRequests () const { return m_numRequests; }
+    /** The number of wrong calls to freeSegment (). */
+    int getNumErrors () const { return m_numErrors; }
+
+private:
+    cookmem::MallocArena            m_arena;
+    std::map<void*, std::size_t>    m_segments;
+    std::size_t                     m_totalSize;
+    int                             m_numRequests;
+    int                             m_numErrors;
+};
+
+/**
+ * Random sizes, so that some of the segments in use come from the cache, and
+ * others are new.
+ */
+template<class TreeType>
+static int
+testMixedSegments ()
+{
+    struct Segment
+    {
+        unsigned char*  ptr;
+        std::size_t     size;
+        unsigned char   value;
+
+        /** Another segment would have written a different value. */
+        bool
+        isIntact () const
+        {
+            return ptr[0] == value && std::memcmp (ptr, ptr + 1, size - 1) == 0;
+        }
+    };
+
+    int numCached = 0;
+    int numNew = 0;
+    for (unsigned int seed = 0; seed < 20; ++seed)
+    {
+        std::mt19937 random (seed);
+        TrackingArena arena;
+        {
+            cookmem::CachedArena<TrackingArena, TreeType> cachedArena (arena);
+            std::vector<Segment> segments;
+            std::size_t usedSize = 0;
+            std::size_t peakSize = 0;
+            // From one segment at a time to many.
+            const std::size_t maxSegments = 1 + seed;
+
+            for (std::size_t i = 0; i < 1000; ++i)
+            {
+                if (segments.empty () ||
+                    (segments.size () < maxSegments && random () % 2 == 0))
+                {
+                    std::size_t requestSize = 1 + random () % 100000;
+                    if (random () % 4 == 0)
+                    {
+                        // These tend to grow, so that the cache has to release some.
+                        requestSize += i * 64;
+                    }
+                    const int numRequests = arena.getNumRequests ();
+                    std::size_t size = requestSize;
+                    Segment segment;
+                    segment.ptr = static_cast<unsigned char*> (cachedArena.getSegment (size));
+                    ASSERT_NE (nullptr, segment.ptr);
+                    ASSERT_EQ (true, size >= requestSize);
+                    // The real size of the segment is reported.
+                    ASSERT_EQ (true, arena.isSegment (segment.ptr, size));
+                    segment.size = size;
+                    segment.value = static_cast<unsigned char> (i);
+                    std::memset (segment.ptr, segment.value, size);
+                    segments.push_back (segment);
+
+                    usedSize += size;
+                    peakSize = (usedSize > peakSize) ? usedSize : peakSize;
+                    if (arena.getNumRequests () == numRequests)
+                    {
+                        ++numCached;
+                    }
+                    else
+                    {
+                        ++numNew;
+                        ASSERT_EQ (true, arena.getTotalSize () <= 2 * peakSize);
+                    }
+                }
+                else
+                {
+                    const std::size_t index = random () % segments.size ();
+                    const Segment segment = segments[index];
+                    // A segment in use must not be returned to the arena.
+                    ASSERT_EQ (true, arena.isSegment (segment.ptr, segment.size));
+                    ASSERT_EQ (true, segment.isIntact ());
+                    segments[index] = segments.back ();
+                    segments.pop_back ();
+                    cachedArena.freeSegment (segment.ptr, segment.size);
+                    usedSize -= segment.size;
+                }
+
+                if (i == 500)
+                {
+                    // Only the cached segments are returned.
+                    cachedArena.releaseAll ();
+                    ASSERT_EQ (usedSize, arena.getTotalSize ());
+                }
+            }
+
+            for (std::size_t i = 0; i < segments.size (); ++i)
+            {
+                ASSERT_EQ (true, arena.isSegment (segments[i].ptr, segments[i].size));
+                ASSERT_EQ (true, segments[i].isIntact ());
+                cachedArena.freeSegment (segments[i].ptr, segments[i].size);
+            }
+        }
+        ASSERT_EQ (true, arena.getTotalSize () == 0);
+        ASSERT_EQ (0, arena.getNumErrors ());
+    }
+    // The test is only useful if both happen often.
+    ASSERT_EQ (true, numCached > 100);
+    ASSERT_EQ (true, numNew > 100);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -469,6 +649,8 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testLimitCache<cookmem::PtrAVLTree> ());
         ASSERT_EQ (0, testFailedRequest ());
         ASSERT_EQ (0, testFailedRequestLimit ());
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrRBTree> ());
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrAVLTree> ());
     }
     catch (const unittest::UnitTestException& ex)
     {
