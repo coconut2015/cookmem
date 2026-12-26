@@ -102,7 +102,8 @@ arena, which reduces the footprint.  As a result:
   the allocation fails.
 * With cookmem::CachedArena, the released segments are cached by the arena
   and reused for later requests, including requests from other memory
-  contexts that share the arena.
+  contexts that share the arena.  To limit the cache, the arena can return some
+  of them to the underlying arena when none is large enough for a request.
 * `setTrimEmptySegmentsInterval ()` changes the number of deallocations
   between trimming passes.  The default suits most programs.  A smaller
   interval keeps the footprint smaller, but releases and obtains segments
