@@ -17,13 +17,17 @@
 #include <sstream>
 #include <string>
 
-#include <cookmem.h>
-#include "unittest.h"
+// Every header provides the version macros, even memresource.h when std::pmr
+// is not available, so it is included alone before the check.
+#include <cookmem/memresource.h>
 
 // The version macros must be usable in preprocessor conditions.
 #if !defined(COOKMEM_VERSION) || COOKMEM_VERSION < 0
 #error "COOKMEM_VERSION is not usable in preprocessor conditions."
 #endif
+
+#include <cookmem.h>
+#include "unittest.h"
 
 static int
 test1 ()

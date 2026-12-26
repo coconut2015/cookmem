@@ -495,6 +495,18 @@ test8 ()
     return 0;
 }
 
+// Print a size that is negative if it is printed as a signed number.
+// CMakeLists.txt checks the output.
+static int
+test9 ()
+{
+    Node n[1];
+    cookmem::PtrAVLTree tree;
+    tree.add (&n[0], ~static_cast<std::size_t> (0));
+    tree.printGraph ();
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -508,6 +520,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test6 ());
         ASSERT_EQ (0, test7 ());
         ASSERT_EQ (0, test8 ());
+        ASSERT_EQ (0, test9 ());
     }
     catch (const unittest::UnitTestException& ex)
     {

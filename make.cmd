@@ -16,7 +16,7 @@ if "%BUILD%" == "debug" goto DEBUG_1
 if "%BUILD%" == "profiler" goto PROFILER_1
 
 echo "Unknown build option: %BUILD%"
-goto END
+exit /b 1
 
 :RELEASE_1
 	goto END_1
