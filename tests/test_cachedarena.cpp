@@ -528,10 +528,13 @@ private:
 /**
  * Random sizes, so that some of the segments in use come from the cache, and
  * others are new.
+ *
+ * @param   maxCachedSize
+ *          the limit for the cache.  0 for the automatic limit.
  */
 template<class TreeType>
 static int
-testMixedSegments ()
+testMixedSegments (std::size_t maxCachedSize)
 {
     struct Segment
     {
@@ -555,6 +558,7 @@ testMixedSegments ()
         TrackingArena arena;
         {
             cookmem::CachedArena<TrackingArena, TreeType> cachedArena (arena);
+            cachedArena.setMaxCachedSize (maxCachedSize);
             std::vector<Segment> segments;
             std::size_t usedSize = 0;
             std::size_t peakSize = 0;
@@ -594,7 +598,10 @@ testMixedSegments ()
                     else
                     {
                         ++numNew;
-                        ASSERT_EQ (true, arena.getTotalSize () <= 2 * peakSize);
+                        if (maxCachedSize == 0)
+                        {
+                            ASSERT_EQ (true, arena.getTotalSize () <= 2 * peakSize);
+                        }
                     }
                 }
                 else
@@ -610,11 +617,18 @@ testMixedSegments ()
                     usedSize -= segment.size;
                 }
 
+                ASSERT_EQ (arena.getTotalSize () - usedSize, cachedArena.getCachedSize ());
+                if (maxCachedSize != 0)
+                {
+                    ASSERT_EQ (true, cachedArena.getCachedSize () <= maxCachedSize);
+                }
+
                 if (i == 500)
                 {
                     // Only the cached segments are returned.
                     cachedArena.releaseAll ();
                     ASSERT_EQ (usedSize, arena.getTotalSize ());
+                    ASSERT_EQ (true, cachedArena.getCachedSize () == 0);
                 }
             }
 
@@ -634,6 +648,113 @@ testMixedSegments ()
     return 0;
 }
 
+/**
+ * The size of the cached segments is limited with setMaxCachedSize ().
+ */
+template<class TreeType>
+static int
+testMaxCachedSize ()
+{
+    const std::size_t SIZE = 65536;
+    const int NUM_SEGMENTS = 4;
+
+    TrackingArena arena;
+    cookmem::CachedArena<TrackingArena, TreeType> cachedArena (arena);
+    ASSERT_EQ (true, cachedArena.getMaxCachedSize () == 0);
+    cachedArena.setMaxCachedSize (6 * SIZE);
+    ASSERT_EQ (6 * SIZE, cachedArena.getMaxCachedSize ());
+
+    // The sizes are 1 to 4 times SIZE.
+    void* segments[NUM_SEGMENTS];
+    std::size_t sizes[NUM_SEGMENTS];
+    for (int i = 0; i < NUM_SEGMENTS; ++i)
+    {
+        sizes[i] = (i + 1) * SIZE;
+        segments[i] = cachedArena.getSegment (sizes[i]);
+        ASSERT_NE (nullptr, segments[i]);
+    }
+    ASSERT_EQ (10 * SIZE, arena.getTotalSize ());
+    ASSERT_EQ (true, cachedArena.getCachedSize () == 0);
+
+    // Segments in use do not count, and the cache can be exactly full.
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_EQ (false, cachedArena.freeSegment (segments[i], sizes[i]));
+    }
+    ASSERT_EQ (10 * SIZE, arena.getTotalSize ());
+    ASSERT_EQ (6 * SIZE, cachedArena.getCachedSize ());
+
+    // The smallest ones are returned until the rest fits.
+    ASSERT_EQ (false, cachedArena.freeSegment (segments[3], sizes[3]));
+    ASSERT_EQ (4 * SIZE, arena.getTotalSize ());
+    ASSERT_EQ (true, arena.isSegment (segments[3], sizes[3]));
+
+    // A segment larger than the limit is not cached, and the others stay.
+    std::size_t largeSize = 7 * SIZE;
+    void* large = cachedArena.getSegment (largeSize);
+    ASSERT_NE (nullptr, large);
+    ASSERT_EQ (11 * SIZE, arena.getTotalSize ());
+    ASSERT_EQ (false, cachedArena.freeSegment (large, largeSize));
+    ASSERT_EQ (4 * SIZE, arena.getTotalSize ());
+    ASSERT_EQ (true, arena.isSegment (segments[3], sizes[3]));
+
+    // A lower limit applies right away.
+    cachedArena.setMaxCachedSize (4 * SIZE);
+    ASSERT_EQ (4 * SIZE, arena.getTotalSize ());
+    // A segment of exactly this size can still be cached.
+    ASSERT_EQ (segments[3], cachedArena.getSegment (sizes[3]));
+    ASSERT_EQ (false, cachedArena.freeSegment (segments[3], sizes[3]));
+    ASSERT_EQ (4 * SIZE, arena.getTotalSize ());
+    cachedArena.setMaxCachedSize (4 * SIZE - 1);
+    ASSERT_EQ (true, arena.getTotalSize () == 0);
+
+    // The fixed limit replaces the automatic one, so all segments are kept
+    // even if none is large enough for the next request.
+    cachedArena.setMaxCachedSize (1000 * SIZE);
+    for (std::size_t i = 1; i <= 10; ++i)
+    {
+        std::size_t size = i * SIZE;
+        void* segment = cachedArena.getSegment (size);
+        ASSERT_NE (nullptr, segment);
+        ASSERT_EQ (false, cachedArena.freeSegment (segment, size));
+    }
+    ASSERT_EQ (55 * SIZE, arena.getTotalSize ());
+
+    // Back to the automatic limit, which applies to the next request that
+    // needs a new segment: twice its size, since it is the largest one.
+    cachedArena.setMaxCachedSize (0);
+    ASSERT_EQ (55 * SIZE, arena.getTotalSize ());
+    std::size_t size = 11 * SIZE;
+    void* segment = cachedArena.getSegment (size);
+    ASSERT_NE (nullptr, segment);
+    ASSERT_EQ (true, arena.getTotalSize () <= 22 * SIZE);
+    cachedArena.freeSegment (segment, size);
+
+    cachedArena.releaseAll ();
+    ASSERT_EQ (true, arena.getTotalSize () == 0);
+    ASSERT_EQ (0, arena.getNumErrors ());
+    return 0;
+}
+
+/**
+ * The limit of the default cached context can be set through its arena.
+ */
+static int
+testMaxCachedSizeContext ()
+{
+    cookmem::CachedMemContext<CountingArena> memCtx;
+    memCtx.getArena ().setMaxCachedSize (1);
+
+    const int numSegments = CountingArena::getTotalSegments ();
+    void* ptr = memCtx.allocate (1024 * 1024);
+    ASSERT_NE (nullptr, ptr);
+    ASSERT_EQ (numSegments + 1, CountingArena::getTotalSegments ());
+    // A segment of this size is released right away, and is not cached.
+    memCtx.deallocate (ptr);
+    ASSERT_EQ (numSegments + 0, CountingArena::getTotalSegments ());
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -649,8 +770,13 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testLimitCache<cookmem::PtrAVLTree> ());
         ASSERT_EQ (0, testFailedRequest ());
         ASSERT_EQ (0, testFailedRequestLimit ());
-        ASSERT_EQ (0, testMixedSegments<cookmem::PtrRBTree> ());
-        ASSERT_EQ (0, testMixedSegments<cookmem::PtrAVLTree> ());
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrRBTree> (0));
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrAVLTree> (0));
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrRBTree> (300000));
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrAVLTree> (300000));
+        ASSERT_EQ (0, testMaxCachedSize<cookmem::PtrRBTree> ());
+        ASSERT_EQ (0, testMaxCachedSize<cookmem::PtrAVLTree> ());
+        ASSERT_EQ (0, testMaxCachedSizeContext ());
     }
     catch (const unittest::UnitTestException& ex)
     {

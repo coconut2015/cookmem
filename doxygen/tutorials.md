@@ -65,6 +65,25 @@ smallest cached segments to the underlying arena as needed.  The segments in use
 and in the cache are together at most about twice as large as the segments that
 were in use at any one time.
 
+`setMaxCachedSize ()` sets a fixed limit for the cached segments instead:
+
+```cpp
+cookmem::CachedMemContext<> memCtx;
+// Keep at most 64 MB in the cache.
+memCtx.getArena ().setMaxCachedSize (64 * 1024 * 1024);
+```
+
+A small limit saves memory.  A large one can avoid requests to the system in a
+program that uses many large blocks, but if it is very large, the cache can keep
+growing when the requested sizes do.  Segments in use do not count.  A segment
+larger than the limit is not cached at all.  Contexts that share the arena share
+the limit, and 0 returns to the automatic limit.  `getCachedSize ()` returns the
+current total size of the cached segments, which helps to choose a limit.
+
+With a fixed limit, cached segments are not returned to make room for a new one.
+If the underlying arena can only provide a limited amount of memory, choose a
+limit that leaves enough for new segments.
+
 Otherwise, the arena keeps cached segments until it is destroyed or its
 `releaseAll ()` is called, which returns them to the underlying arena.  A
 context's `releaseAllToSystem ()` releases its segments and then calls the
@@ -158,6 +177,8 @@ enough room:
   to avoid this.
 * cookmem::CachedArena can return a cached segment that is too large, even if a
   new segment would fit.  Its `releaseAll ()` empties the cache.
+* The footprint does not include segments in the cache of a
+  cookmem::CachedArena.  Use its `setMaxCachedSize ()` to limit those.
 * cookmem::FixedArena always provides its whole aligned buffer, so the limit
   must not be smaller than that.
 
