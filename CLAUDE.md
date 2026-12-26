@@ -127,3 +127,7 @@ User documentation is Markdown in `doxygen/`, listed in the `INPUT` of
 `doxygen/Doxyfile.in`, and published to GitHub Pages by a workflow.  Update
 `behavior.md`, `limitations.md` or `implementation.md` when behavior
 changes.
+
+`skills/cookmem-debugging/` is an agent skill for users of CookMem, who copy
+the directory into their own projects.  Keep it self-contained, and update it
+when behavior that it describes changes.

@@ -312,6 +312,13 @@ add_executable(test_releaseall
 add_test(NAME test_releaseall
 	COMMAND test_releaseall)
 
+# .. test_find_escapes: the helper of the debugging skill
+add_executable(test_find_escapes
+	tests/test_find_escapes.cpp)
+
+add_test(NAME test_find_escapes
+	COMMAND test_find_escapes)
+
 # .. test_memresource, which needs C++17 for std::pmr
 add_executable(test_memresource
 	tests/test_memresource.cpp)
