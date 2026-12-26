@@ -104,6 +104,7 @@ arena, which reduces the footprint.  As a result:
   and reused for later requests, including requests from other memory
   contexts that share the arena.  To limit the cache, the arena can return some
   of them to the underlying arena when none is large enough for a request.
+  `setMaxCachedSize ()` of the arena sets a fixed limit instead.
 * `setTrimEmptySegmentsInterval ()` changes the number of deallocations
   between trimming passes.  The default suits most programs.  A smaller
   interval keeps the footprint smaller, but releases and obtains segments
@@ -122,7 +123,8 @@ a segment of its own, the segment is released right away.
 `setImmediateReleaseThreshold ()` changes the size, and 0 turns this off.
 With cookmem::CachedArena, the released segment is cached for reuse, so a
 large buffer that is freed and allocated again does not go back to the
-system each time.
+system each time, unless its segment is larger than a limit set with
+`setMaxCachedSize ()`.
 
 `releaseAll ()` releases all memory segments of a context at once.  Every
 pointer allocated from the context becomes invalid.

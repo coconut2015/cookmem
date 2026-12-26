@@ -172,7 +172,8 @@ private:
  * When no cached segment is large enough for a request, it returns the
  * smallest cached segments to the underlying arena as needed, so that the
  * segments in use and in the cache are together at most about twice as large as
- * the segments that were in use at any one time.
+ * the segments that were in use at any one time.  setMaxCachedSize () sets a
+ * fixed limit for the cached segments instead.
  *
  * This class implements the interface of MemArena without explicitly
  * inheriting from it.  This is to avoid the overhead of virtual function
@@ -202,7 +203,8 @@ public:
       m_tree (),
       m_cachedSize (0),
       m_usedSize (0),
-      m_peakUsedSize (0)
+      m_peakUsedSize (0),
+      m_maxCachedSize (0)
     {
     }
 
@@ -216,6 +218,42 @@ public:
 
     CachedArena (const CachedArena&) = delete;
     CachedArena& operator= (const CachedArena&) = delete;
+
+    /**
+     * Set the maximum total size of the cached segments.  Segments in use do
+     * not count.
+     *
+     * The limit replaces the automatic one, which depends on the size in use.
+     * If the cache is larger, the smallest cached segments are returned to the
+     * underlying arena, now and each time a segment is freed.  With a very
+     * large limit, the cache can keep growing if the requested sizes do.
+     *
+     * Memory contexts that share this arena also share the limit.
+     *
+     * @param   maxCachedSize
+     *          the maximum total size in bytes.  0, the default, uses the
+     *          automatic limit.
+     */
+    void
+    setMaxCachedSize (std::size_t maxCachedSize)
+    {
+        m_maxCachedSize = maxCachedSize;
+        if (maxCachedSize != 0)
+        {
+            releaseExcess ();
+        }
+    }
+
+    /**
+     * Get the maximum total size of the cached segments.
+     *
+     * @return  the maximum total size in bytes.  0 if the limit is automatic.
+     */
+    std::size_t
+    getMaxCachedSize () const
+    {
+        return m_maxCachedSize;
+    }
 
     /**
      * Allocate an arena segment.
@@ -258,7 +296,8 @@ public:
      * Free an arena segment.
      *
      * The segment release is cached for the next get attempt that
-     * can be satisfied.
+     * can be satisfied.  If a limit is set with setMaxCachedSize (), segments
+     * over the limit are returned to the underlying arena.
      *
      * @param   ptr
      *          the pointer to be freed.
@@ -269,9 +308,19 @@ public:
     bool
     freeSegment (void* ptr, std::size_t size)
     {
+        m_usedSize -= size;
+        if (m_maxCachedSize != 0 && size > m_maxCachedSize)
+        {
+            // Caching it would only push out all of the other segments.
+            m_arena.freeSegment (ptr, size);
+            return false;
+        }
         m_tree.add (ptr, size);
         m_cachedSize += size;
-        m_usedSize -= size;
+        if (m_maxCachedSize != 0)
+        {
+            releaseExcess ();
+        }
         return false;
     }
 
@@ -308,7 +357,20 @@ private:
     }
 
     /**
-     * Make room for a new segment.  Without a limit, requests that grow
+     * Return the smallest cached segments until the cache is within the
+     * maximum size that was set.
+     */
+    void
+    releaseExcess ()
+    {
+        while (m_cachedSize > m_maxCachedSize && releaseSmallest ())
+        {
+        }
+    }
+
+    /**
+     * Make room for a new segment, unless a maximum cached size was set, which
+     * the cache never exceeds.  Without a limit, requests that grow
      * slowly would never fit in a cached segment, and the cache would keep
      * all of the segments.
      *
@@ -318,6 +380,10 @@ private:
     void
     limitCache (std::size_t size)
     {
+        if (m_maxCachedSize != 0)
+        {
+            return;
+        }
         const std::size_t usedSize = m_usedSize + size;
         if (usedSize < size)
         {
@@ -343,6 +409,8 @@ private:
     std::size_t m_usedSize;
     /** The largest value of m_usedSize so far. */
     std::size_t m_peakUsedSize;
+    /** The largest m_cachedSize that is allowed.  0 for the automatic limit. */
+    std::size_t m_maxCachedSize;
 };
 
 
