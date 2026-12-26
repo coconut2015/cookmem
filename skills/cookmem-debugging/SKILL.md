@@ -123,8 +123,10 @@ child.releaseAll ();
 
 - Print to `stderr`: output to `stdout` can be lost when the program crashes.
 - If the child is released at the end of its scope, call it there, and before
-  each `return` out of the scope.  Put the return value in a variable first,
-  so that it is searched as well.
+  each `return` out of the scope.  Evaluate the return value into a
+  variable first, since the expression can still change objects in the parent.
+  The variable itself is not searched: check the pointers in it with
+  `child.contains (ptr)`, and which allocator its containers use.
 - To find the field, print the address of the objects in the parent and compare
   the offset with `offsetof (Struct, field)`.  In a vector, the offset counts
   from the first element.
@@ -157,7 +159,7 @@ struct DebugArena : cookmem::MallocArena
 typedef cookmem::SimpleMemContext<DebugArena> MyContext;    // instead of CachedMemContext<>
 
 MyContext context;
-context.setTrimEmptySegmentsInterval (1);                   // for each context
+context.setImmediateReleaseThreshold (1);                   // for each context
 ```
 
 Build with `-fsanitize=address -g` (GCC, Clang) or `/fsanitize=address /Zi`
