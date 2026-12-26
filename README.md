@@ -194,6 +194,12 @@ it runs where Valgrind cannot.  See
 [Finding Memory Leaks](https://coconut2015.github.io/cookmem/tutorials.html#leaks) and
 [Memory Statistics](https://coconut2015.github.io/cookmem/tutorials.html#statistics).
 
+The [cookmem-debugging](https://github.com/coconut2015/cookmem/tree/master/skills/cookmem-debugging)
+skill teaches AI coding assistants how to debug programs that use CookMem,
+starting with pointers into a nested context that was already released.  To use
+it, copy the `skills/cookmem-debugging` directory into your project: to
+`.claude/skills/` for Claude Code, or `.agents/skills/` for Codex.
+
 Limiting Memory Use
 -------------------
 

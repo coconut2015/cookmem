@@ -46,6 +46,31 @@ A pointer must be deallocated by the memory context that allocated it.  Use
 context, for example before copying data out of a context that is about to
 be destroyed.
 
+### Nested Contexts
+
+A short-lived context can be used inside the lifetime of another one, for
+example for temporary data, and nested calls can each have their own.  CookMem
+does not record which context is the parent, and it does not know which
+pointers are still in use.  Before the inner context is released, copy
+everything that is still needed to the outer context, including the data that
+the copied objects point to.
+
+A pointer that was missed is easy to overlook.  With cookmem::CachedArena, the
+released memory usually stays mapped and is reused, so reading it does not
+crash: it gives the old data, garbage or the data of something else.  After the
+release, `contains ()` of the outer context can even return `true` for such a
+pointer, because the outer context reused the memory.  Check before the
+release.
+
+cookmem::TLSContextScope can be nested as well.  Of the scopes with the same
+context type and tag, the innermost one is active, and the previous one becomes
+active again when it ends.  Passing `true` shares the arena of the thread
+context, not that of the enclosing scope.
+
+The [debugging skill](https://github.com/coconut2015/cookmem/tree/master/skills/cookmem-debugging)
+describes how to find such pointers.  It is written for AI coding assistants,
+and includes a helper that lists the pointers from one context into another.
+
 ### Releasing Memory
 
 When memory is deallocated, the memory pool usually does not release memory
