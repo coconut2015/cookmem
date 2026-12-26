@@ -90,9 +90,9 @@ doubly linked list.  A segment looks like this:
   never tries to merge with memory after it.
 
 A new segment is requested when no free chunk can satisfy a request.  The
-pool asks for the chunk size plus the segment overhead, and the arena may
-round that up, for example to its minimum segment size
-(cookmem::DEFAULT_MIN_SEGMENT_SIZE, 64 KB).  The requested chunk is split off
+pool asks for the chunk size plus the segment overhead, and sometimes extra room
+when memory grows (see Reallocation below).  The arena may round that up, for
+example to its minimum segment size (cookmem::DEFAULT_MIN_SEGMENT_SIZE, 64 KB).  The requested chunk is split off
 the start of the segment, and the rest becomes a free chunk.
 
 Segments must be aligned to cookmem::ALLOCATION_ALIGNMENT.  The header before
@@ -246,6 +246,12 @@ allocated.
   is in use, so the tail does not need merging.
 * Otherwise, growing allocates new memory, copies the data and frees the old
   memory.
+* Memory of 64 KB or more usually fills its segment, so it has no room to grow.
+  If memory grows to such a size by less than about 1/8 of the new size and needs a new segment, the
+  pool asks the arena for 1/8 more, which stays free after the memory.  The next
+  small steps can then happen in place, instead of copying the memory each time.
+  If the arena or the footprint limit does not allow the larger segment, the
+  pool asks for the size needed.
 * A new size too large to represent fails, and the old memory is unchanged.
 
 `resizeInPlace (ptr, size)` does only the in-place part, like dlmalloc's

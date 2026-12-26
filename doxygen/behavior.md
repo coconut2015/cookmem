@@ -39,6 +39,22 @@ expects, and so does `create ()` of a memory context.
   constructor or the destructor of an object throws in `create ()` or
   `destroy ()`.
 
+### Growing Memory
+
+`reallocate ()` grows memory in place if there is enough free space in or after
+it.  Otherwise it copies the data to new memory.  This differs from glibc on
+Linux, which can move a block that has its own mapping, as large ones usually
+do, with `mremap`, without copying it.
+
+Memory that grows to 64 KB or more by a small step, less than about 1/8 of the
+new size, and needs a new segment gets about 1/8 of its size as free space
+after it when possible.  The next steps can then happen in place, so growing a
+large buffer a few bytes at a time does not copy it at every step.  The free
+space is part of the footprint, and other allocations can use it.
+
+For large buffers it is still best to grow by a factor, such as 1.5 or 2, as
+`std::vector` does.
+
 ### Pointer Ownership
 
 A pointer must be deallocated by the memory context that allocated it.  Use
