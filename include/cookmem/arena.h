@@ -175,6 +175,11 @@ private:
  * the segments that were in use at any one time.  setMaxCachedSize () sets a
  * fixed limit for the cached segments instead.
  *
+ * Cached segments do not count toward the footprint limit of a memory context,
+ * and a cached segment that is too large can make an allocation fail.  For a
+ * context with a footprint limit, prefer an arena without a cache, such as
+ * MmapArena.
+ *
  * This class implements the interface of MemArena without explicitly
  * inheriting from it.  This is to avoid the overhead of virtual function
  * calls and allows inlining of the functions.

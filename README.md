@@ -195,11 +195,8 @@ it runs where Valgrind cannot.  See
 [Finding Memory Leaks](https://coconut2015.github.io/cookmem/tutorials.html#leaks) and
 [Memory Statistics](https://coconut2015.github.io/cookmem/tutorials.html#statistics).
 
-The [cookmem-debugging](https://github.com/coconut2015/cookmem/tree/master/skills/cookmem-debugging)
-skill teaches AI coding assistants how to debug programs that use CookMem,
-starting with pointers into a nested context that was already released.  To use
-it, copy the `skills/cookmem-debugging` directory into your project: to
-`.claude/skills/` for Claude Code, or `.agents/skills/` for Codex.
+The cookmem-debugging skill teaches AI coding assistants how to debug programs
+that use CookMem.  See [Skills for AI Coding Assistants](https://github.com/coconut2015/cookmem#skills-for-ai-coding-assistants).
 
 Limiting Memory Use
 -------------------
@@ -207,7 +204,8 @@ Limiting Memory Use
 A footprint limit caps the memory a context can obtain.  When the limit is
 reached, allocations fail, with `nullptr` or with `std::bad_alloc` through
 the STL adapters, instead of the whole process running out of memory and
-crashing.
+crashing.  Prefer cookmem::SimpleMemContext for this: the segments that
+cookmem::CachedMemContext caches are not counted toward the limit.
 
 * Third-party libraries that accept custom allocation functions, as many C
   libraries do: Lua (`lua_newstate`), SQLite (`SQLITE_CONFIG_MALLOC`), zlib
@@ -235,6 +233,19 @@ Other Uses
   NUMA node, or memory locked in RAM.
 * Fast shutdown: short-lived tools can release everything at exit instead
   of freeing objects one by one.
+
+Skills for AI Coding Assistants
+-------------------------------
+
+* [cookmem-choosing-arena](https://github.com/coconut2015/cookmem/tree/master/skills/cookmem-choosing-arena)
+  helps to choose the right arena and context for new code, for example with a
+  footprint limit or many short-lived contexts.
+* [cookmem-debugging](https://github.com/coconut2015/cookmem/tree/master/skills/cookmem-debugging)
+  helps to debug programs that use CookMem, starting with pointers into a
+  nested context that was already released.
+
+To use them, copy their directories from `skills/` into your project: to
+`.claude/skills/` for Claude Code, or `.agents/skills/` for Codex.
 
 Links
 =====
