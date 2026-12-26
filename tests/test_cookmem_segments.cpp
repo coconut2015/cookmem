@@ -233,6 +233,68 @@ testTrim ()
     return 0;
 }
 
+/**
+ * One buffer at a time, each slightly larger than the one before, so that the
+ * empty segments are always too small.  They must not pile up until the next
+ * trimming pass.
+ */
+template<class TreeType>
+static int
+testGrowingSizes (std::uint8_t paddingSize, bool afterLarge)
+{
+    cookmem::SimpleMemContext<cookmem::MmapArena, cookmem::StatsLogger, TreeType> memCtx (paddingSize);
+    if (afterLarge)
+    {
+        // Run a pass while the footprint is large, then release the memory.
+        const std::size_t LARGE_SIZE = 32 * cookmem::DEFAULT_TRIM_FOOTPRINT;
+        void* large = memCtx.allocate (LARGE_SIZE);
+        ASSERT_NE (nullptr, large);
+        void* large2 = memCtx.allocate (cookmem::DEFAULT_TRIM_FOOTPRINT);
+        ASSERT_NE (nullptr, large2);
+        ASSERT_EQ (1u, memCtx.getLogger ().getStats ().getNumTrimEmptySegments ());
+        memCtx.deallocate (large);
+        memCtx.deallocate (large2);
+        ASSERT_EQ (0u, memCtx.getFootprint ());
+    }
+    std::size_t maxFootprint = 0;
+    for (std::size_t i = 0; i < 1000; ++i)
+    {
+        void* ptr = memCtx.allocate (70000 + i * 16);
+        ASSERT_NE (nullptr, ptr);
+        if (memCtx.getFootprint () > maxFootprint)
+        {
+            maxFootprint = memCtx.getFootprint ();
+        }
+        memCtx.deallocate (ptr);
+    }
+    memCtx.validate ();
+    ASSERT_EQ (true, maxFootprint < 2 * cookmem::DEFAULT_TRIM_FOOTPRINT);
+    ASSERT_EQ (memCtx.getFootprint (), memCtx.getLogger ().getStats ().getCurrentSegmentSize ());
+    return 0;
+}
+
+/**
+ * When the segments are in use, there are only a few passes, since the
+ * footprint has to double each time.
+ */
+static int
+testNumTrimPasses ()
+{
+    cookmem::SimpleMemContext<cookmem::MmapArena, cookmem::StatsLogger> memCtx;
+    for (int round = 0; round < 2; ++round)
+    {
+        const std::size_t numPasses = memCtx.getLogger ().getStats ().getNumTrimEmptySegments ();
+        for (int i = 0; i < 1000; ++i)
+        {
+            ASSERT_NE (nullptr, memCtx.allocate (70000));
+        }
+        // About 70 MB, from 1 MB: 1, 2, 4, ... 64.
+        ASSERT_EQ (numPasses + 7, memCtx.getLogger ().getStats ().getNumTrimEmptySegments ());
+        memCtx.releaseAll ();
+    }
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -242,6 +304,10 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testReleaseOrder (false));
         ASSERT_EQ (0, testTrim ());
         ASSERT_EQ (0, testReleaseTime ());
+        ASSERT_EQ (0, testGrowingSizes<cookmem::PtrRBTree> (0, false));
+        ASSERT_EQ (0, testGrowingSizes<cookmem::PtrRBTree> (0, true));
+        ASSERT_EQ (0, testGrowingSizes<cookmem::PtrAVLTree> (1, true));
+        ASSERT_EQ (0, testNumTrimPasses ());
     }
     catch (const unittest::UnitTestException& ex)
     {
