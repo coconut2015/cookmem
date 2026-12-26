@@ -30,9 +30,7 @@ jobs:
           doxygen --version
 
       - name: Generate documentation
-        run: |
-          chmod +x ./make.sh
-          ./make.sh docs
+        run: ./make.sh docs
 
       - name: Upload documentation
         uses: actions/upload-pages-artifact@v5

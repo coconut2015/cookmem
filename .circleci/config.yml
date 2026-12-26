@@ -12,7 +12,7 @@ jobs:
           command: sudo apt-get update && sudo apt-get install -y g++ cmake lcov
       - run:
           name: Build and test
-          command: chmod +x make.sh && ./make.sh cov
+          command: ./make.sh cov
       # Upload only the lcov report created by "make test_coverage", which
       # already excludes system headers, tests, examples and performance
       # tests.  Requires CODECOV_TOKEN in the CircleCI project settings.
