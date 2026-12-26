@@ -159,3 +159,10 @@ memory is returned to the system.  If a thread could end without running
 thread-local destructors, release the memory before that point:
 
     MyContextProvider::getThreadContext ().releaseAllToSystem ();
+
+A `thread_local` object whose constructor finished before the thread-local
+context was created is destroyed after the context, so its destructor must not
+use the context.  To avoid this, call `MyContextProvider::getThreadContext ()` in
+the constructor of that object, which creates the context first.  Destructors of
+global objects, and of other objects with static storage duration, must not use
+the thread-local context either.
