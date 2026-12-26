@@ -304,6 +304,7 @@ testImmediateRelease ()
         memCtx.deallocate (bigPtr);
         ASSERT_EQ (footprint, memCtx.getFootprint ());
         ASSERT_EQ (false, memCtx.contains (bigPtr));
+        ASSERT_EQ (false, memCtx.contains (bigPtr, true));
         memCtx.validate ();
 
         // A smaller allocation keeps its segment until the trimming pass.

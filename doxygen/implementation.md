@@ -447,7 +447,8 @@ memory is freed.  dlmalloc has no equivalent.
   adjacent to an existing segment.
 * **`mremap` for large reallocations.**  On Linux, dlmalloc grows or
   shrinks a directly mapped chunk with `mremap` (`HAVE_MREMAP`).  CookMem
-  grows a chunk in place only into a free next chunk, and otherwise copies.
+  grows memory in place only within its chunk or into a free next chunk, and
+  otherwise copies.
 * **A configurable alignment.**  dlmalloc's `MALLOC_ALIGNMENT` can be
   raised at compile time.  cookmem::ALLOCATION_ALIGNMENT is fixed at two
   words; use `allocateAligned ()` for larger alignments.

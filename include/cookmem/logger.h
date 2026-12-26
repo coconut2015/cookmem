@@ -133,7 +133,9 @@ public:
      *          the user pointer allocated.
      * @param   userSize
      *          the size of the allocation, as getSize () reports it, which
-     *          is the size its allocation was logged with.
+     *          is the size that its allocation, or its last reallocation in
+     *          place, was logged with.  If userPtr is nullptr, the size
+     *          passed to deallocate ().
      */
     virtual void
     logDeallocation (void* userPtr, std::size_t userSize) = 0;

@@ -56,10 +56,13 @@ main (int argc, const char* argv[])
     std::cout << "ptr1 is used: " << memCtx.contains (ptr1, true) << std::endl;
     std::cout << "ptr2 is used: " << memCtx.contains (ptr2, true) << std::endl;
 
-    // Both pointers sizes are 0.
+    // Both pointers sizes are 0, since the small allocations share a segment
+    // that the context still has.
     //
-    // If you want a perform a fast check if the pointer memory has been
-    // freed or not, like in debugger, use getSize ().
+    // Do not use getSize () to check if memory has been freed.  Freeing memory
+    // can release its segment, and getSize () then reads memory that is not
+    // there anymore.  Use contains (ptr, true) as above.  Neither works once
+    // the memory has been reused for other allocations.
     std::cout << "Size for ptr1: " << memCtx.getSize (ptr1) << std::endl;
     std::cout << "Size for ptr2 " << memCtx.getSize (ptr2) << std::endl;
 
