@@ -16,6 +16,8 @@
 #ifndef COOK_MEM_MEMRESOURCE_H
 #define COOK_MEM_MEMRESOURCE_H
 
+#include "config.h"
+
 // std::pmr::memory_resource needs C++17 and a standard library that has
 // <memory_resource>.  COOKMEM_HAS_PMR is 1 when cookmem::MemResource is
 // available.  It can be defined to 0 to leave it out.

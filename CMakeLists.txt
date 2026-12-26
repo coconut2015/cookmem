@@ -165,6 +165,9 @@ add_executable(test_avltree
 
 add_test(NAME test_avltree
 	COMMAND test_avltree)
+# Sizes are unsigned, so printGraph () must not print a negative one.
+set_tests_properties(test_avltree PROPERTIES
+	FAIL_REGULAR_EXPRESSION "label = -")
 
 # .. test_cookmem
 add_executable(test_cookmem_01

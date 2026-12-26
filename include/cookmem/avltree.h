@@ -604,7 +604,7 @@ private:
             printf (" %016zx", (std::size_t)root->right);
         }
         printf (" }\n");
-        printf ("%016zx [ label = %zd ]\n",
+        printf ("%016zx [ label = %zu ]\n",
                 (std::size_t)root,
                 root->size);
         printNode (root->left);
