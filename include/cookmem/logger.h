@@ -39,7 +39,7 @@ typedef enum
     MEM_ALLOC_DV,
     /** Allocation obtained from a new arena segment */
     MEM_ALLOC_ARENA,
-    /** Big allocation */
+    /** Failed allocation, which StatsLogger does not count */
     MEM_ALLOC_BIG,
 
     /**
@@ -102,8 +102,9 @@ public:
      * @param   userSize
      *          the size of the allocation, as getSize () reports it: the
      *          requested size if the exact size is stored, and otherwise the
-     *          requested size rounded up to the alignment.  If the
-     *          allocation failed, the requested size.
+     *          usable size, which can be larger.  If the allocation failed,
+     *          the requested size, or the size limit if callocate () was
+     *          asked for more than that.
      * @param   allocType
      *          the type of the allocation.
      */

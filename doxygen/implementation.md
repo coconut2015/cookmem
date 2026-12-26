@@ -50,10 +50,11 @@ free for flags:
 * `BIT_NOTEXACTSIZE` (2): the exact user size is stored in the last byte of
   the chunk (see \ref impl_user_size "User Size").
 
-A chunk of size `S` that holds a request of `n` bytes satisfies
-`S = round_up (n + 16, ALLOCATION_ALIGNMENT)`.  The smallest chunk is 32 bytes
-(16 bytes), which is enough to hold the header and the two links of a free
-list.
+A request of `n` bytes, including any padding and its size byte, needs a chunk of
+`round_up (n + header size, ALLOCATION_ALIGNMENT)` bytes, but at least the
+smallest chunk size.  That is 32 bytes (16 bytes), which is enough to hold the
+header and the two links of a free list.  The chunk can be larger than needed if
+the rest of it was too small to split off.
 
 **Boundary tags.**  Like dlmalloc, CookMem keeps the size of each chunk both
 at its start and at the start of the next chunk, so that a chunk can find
@@ -330,9 +331,9 @@ free fail.
 Unless the merged chunk is or becomes the designated victim, or grows in place,
 it is then added to a bin, which writes list links or a tree node into it (see
 Bins above).  These must not set the used bit again.  The list links of a small
-chunk end before any old header, since a chunk has at least 4 words, but a tree
-node takes up to 7 words.  If the free chunk in front had the smallest size,
-the old header is in words 4 and 5 of the merged chunk, inside the node:
+chunk are in words 2 and 3, and a tree node takes up to 7 words.  For example, if
+the free chunk in front had the smallest size, the old header is in words 4 and
+5 of the merged chunk, inside the node:
 
 | Word | Red-black tree node   | AVL tree node       | Old header at word 4    |
 |-----:|-----------------------|---------------------|-------------------------|
@@ -349,11 +350,15 @@ the height of an AVL tree node is -1.
 
 Words 0 and 1 are the header of the merged chunk itself, so the tree leaves
 word 0 alone.  Chunk sizes are multiples of two words, so the size field of an
-old header is always in an odd word.  The only one inside a node, after the
-size of the merged chunk, is word 5, and its lowest bit must stay 0:
+old header is always in an odd word.  After the size of the merged chunk, these
+are word 5 and, if later splits moved the start of the free chunk, word 3.  Their
+lowest bit must stay 0:
 
-* In the red-black tree node, word 5 is a pointer.  It is `nullptr` or the
-  address of an aligned chunk, so its lowest bit is 0.
+* Only pointers are written to word 3: the right child, or the second list link
+  of a small chunk.  They are `nullptr` or the address of an aligned chunk, so
+  the lowest bit is 0.  An AVL tree node in a list leaves the word as it was, so
+  a cleared used bit stays cleared.
+* In the red-black tree node, word 5 is a pointer too.
 * In the AVL tree node, word 5 has the height, which can be odd.  An 8-bit
   padding field that is always 0 comes before it.  On little-endian platforms
   the used bit is in that field.  On big-endian platforms it is in the last
@@ -362,7 +367,8 @@ size of the merged chunk, is word 5, and its lowest bit must stay 0:
 
 Words 4 and 6 can have any value.  They can only overlap the `m_prevFootSize`
 of an old header, and `deallocate ()` checks the used bit before it reads that
-field.  When changing the fields of a node, keep the lowest bit of word 5 at 0.
+field.  When changing the fields of a node, keep the lowest bit of words 3
+and 5 at 0.
 
 The check is cheap, so it cannot catch every double free:
 
@@ -411,7 +417,8 @@ memory is freed.  dlmalloc has no equivalent.
   only run in debug builds (`COOKMEM_DEBUG`).
 * `getPool ().print ()` prints every segment and chunk to stdout.
 * cookmem::StatsLogger counts allocations by how they were satisfied (small
-  bin, tree, dv, new segment or failure), along with segments and errors.
+  bin, tree, dv or new segment), along with deallocations and segments.  It
+  does not count failed allocations or errors.
 
 ### dlmalloc Features That Are Not Implemented
 
