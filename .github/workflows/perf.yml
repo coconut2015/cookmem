@@ -76,6 +76,8 @@ jobs:
           done
 
       - name: Compare
+        # This shell sets pipefail, so that a failure is not hidden by tee.
+        shell: bash
         env:
           BASE_REF: ${{ inputs.base || github.base_ref }}
           NEW_REF: ${{ github.head_ref || github.ref_name }}
