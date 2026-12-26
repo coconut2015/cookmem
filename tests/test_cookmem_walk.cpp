@@ -26,8 +26,8 @@
 typedef std::map<void*, std::size_t> AllocationMap;
 
 /**
- * Collect the allocations of a context into a map, and check that they are
- * visited in address order within a segment and that none is visited twice.
+ * Collect the allocations of a context into a map, and check that none is
+ * visited twice.
  */
 template<class Context>
 static AllocationMap
@@ -128,6 +128,40 @@ testWalk (std::uint8_t paddingSize)
     return 0;
 }
 
+/**
+ * The allocations of a segment are visited in address order, not in the order
+ * in which they were allocated.
+ */
+static int
+testAddressOrder ()
+{
+    cookmem::SimpleMemContext<> memCtx;
+    void* ptrs[10];
+    for (int i = 0; i < 10; ++i)
+    {
+        ptrs[i] = memCtx.allocate (100);
+        ASSERT_NE (nullptr, ptrs[i]);
+    }
+    // Allocate the memory of the first ones again.
+    memCtx.deallocate (ptrs[2]);
+    memCtx.deallocate (ptrs[0]);
+    ASSERT_NE (nullptr, memCtx.allocate (100));
+    ASSERT_NE (nullptr, memCtx.allocate (100));
+    // All of them are in one segment.
+    ASSERT_EQ (static_cast<std::size_t> (cookmem::DEFAULT_MIN_SEGMENT_SIZE), memCtx.getFootprint ());
+
+    std::vector<std::uintptr_t> visited;
+    memCtx.forEachAllocation ([&visited] (void* ptr, std::size_t) {
+        visited.push_back (reinterpret_cast<std::uintptr_t> (ptr));
+    });
+    ASSERT_EQ (10u, visited.size ());
+    for (std::size_t i = 1; i < visited.size (); ++i)
+    {
+        ASSERT_EQ (true, visited[i - 1] < visited[i]);
+    }
+    return 0;
+}
+
 static std::size_t g_totalSize;
 
 static void
@@ -167,6 +201,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testWalk<cookmem::PtrRBTree> (0));
         ASSERT_EQ (0, testWalk<cookmem::PtrRBTree> (cookmem::MAX_PADDING_SIZE));
         ASSERT_EQ (0, testWalk<cookmem::PtrAVLTree> (1));
+        ASSERT_EQ (0, testAddressOrder ());
         ASSERT_EQ (0, testFunctionVisitor ());
     }
     catch (const unittest::UnitTestException& ex)
