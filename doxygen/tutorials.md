@@ -60,10 +60,15 @@ Note that the memory pool does not release a segment to the arena as soon as
 the segment becomes free.  It keeps free segments for later allocations, and
 releases them periodically, after a number of deallocations.
 
-The arena keeps cached segments until it is destroyed or its `releaseAll ()`
-is called, which returns them to the underlying arena.  A context's
-`releaseAllToSystem ()` releases its segments and then calls the arena's
-`releaseAll ()`.
+When no cached segment is large enough for a request, the arena returns the
+smallest cached segments to the underlying arena as needed.  The segments in use
+and in the cache are together at most about twice as large as the segments that
+were in use at any one time.
+
+Otherwise, the arena keeps cached segments until it is destroyed or its
+`releaseAll ()` is called, which returns them to the underlying arena.  A
+context's `releaseAllToSystem ()` releases its segments and then calls the
+arena's `releaseAll ()`.
 
 \include example_CachedArena.cpp
 

@@ -79,9 +79,9 @@ Requirements
 Performance
 -----------
 
-CookMem is faster than dlmalloc in most of the tests below: about 13 times
+CookMem is faster than dlmalloc in most of the tests below: about 4 times
 faster for large blocks that come straight from the arena (perf_cookmem_10),
-about 5 times faster for interleaved `realloc` growth, where blocks grow in
+also about 4 times faster for interleaved `realloc` growth, where blocks grow in
 place (perf_cookmem_9), and about the same in the others.  dlmalloc is faster
 for a sliding window of blocks of mixed sizes (perf_cookmem_11).  Neither dlmalloc nor CookMem uses locks.  CookMem was
 tested with both of its large chunk bins: the red-black tree (RB-tree), which
@@ -90,26 +90,26 @@ is the default, and the AVL tree.
 An [interactive chart](https://coconut2015.github.io/cookmem/performance.html) of these results is
 available with the documentation.
 
-The tests were run on an AMD Ryzen 7 5800H with Ubuntu 24.04 (WSL2), built by
-GCC 13.3 with `-O3`.  Times vary between runs by about 10%, so small
-differences are not significant.  Each test was run 5 times. For each column, the best and the worst
+The tests were run on an Intel Core Ultra 9 275HX with Ubuntu 26.04 (WSL2), built by
+GCC 15.2 with `-O3`.  Times vary between runs by about 10%, so small
+differences are not significant.  Each test was run 15 times. For each column, the best and the worst
 times were dropped and the remaining times were averaged. The numbers are
 in seconds.
 
 | Test | What it covers | dlmalloc | CookMem (RB-tree) | CookMem (AVL-tree) |
 |------|----------------|---------:|------------------:|-------------------:|
-| perf_cookmem_1 | Copy a 200-character string into a vector 1M times (small bins, plus large vector growth) | 0.179852 | 0.147207 | 0.138198 |
-| perf_cookmem_2 | Same as perf_cookmem_1, then clear and fill again (reuse of freed chunks) | 0.328629 | 0.190954 | 0.177236 |
-| perf_cookmem_3 | 10k strings of growing length 1 to 10000 (mostly tree bins) | 0.028434 | 0.026320 | 0.026967 |
-| perf_cookmem_4 | Same as perf_cookmem_3, then clear and build again (reuse of freed tree chunks) | 0.045815 | 0.032542 | 0.031780 |
-| perf_cookmem_5 | Small same-size churn (`std::list<int>`, small bins) | 0.108232 | 0.086955 | 0.095069 |
-| perf_cookmem_6 | Mixed sizes (`std::map<int, std::string>`, values 0-999 chars, erase and re-insert) | 0.162361 | 0.174398 | 0.159243 |
-| perf_cookmem_7 | 50k free chunks of the same 1KB size, then merging with free neighbors | 0.058387 | 0.028435 | 0.030270 |
-| perf_cookmem_8 | Fragmentation and best-fit search (sizes 256 B-8 KB, refill the holes) | 0.105328 | 0.093511 | 0.097044 |
-| perf_cookmem_9 | Interleaved `realloc` growth up to 32KB | 0.503400 | 0.088520 | 0.092882 |
-| perf_cookmem_10 | Large blocks (128KB-4MB) going straight to the arena | 0.039517 | 0.003039 | 0.002812 |
-| perf_cookmem_11 | Sliding window (FIFO) of 1024 live blocks, 16-2047 bytes | 0.094661 | 0.117984 | 0.122740 |
-| perf_cookmem_12 | 10k vectors grown in interleaved order | 0.028886 | 0.026630 | 0.028787 |
+| perf_cookmem_1 | Copy a 200-character string into a vector 1M times (small bins, plus large vector growth) | 0.133625 | 0.117745 | 0.117510 |
+| perf_cookmem_2 | Same as perf_cookmem_1, then clear and fill again (reuse of freed chunks) | 0.238841 | 0.164548 | 0.165106 |
+| perf_cookmem_3 | 10k strings of growing length 1 to 10000 (mostly tree bins) | 0.019681 | 0.018518 | 0.019591 |
+| perf_cookmem_4 | Same as perf_cookmem_3, then clear and build again (reuse of freed tree chunks) | 0.032455 | 0.022455 | 0.024458 |
+| perf_cookmem_5 | Small same-size churn (`std::list<int>`, small bins) | 0.051909 | 0.053884 | 0.057512 |
+| perf_cookmem_6 | Mixed sizes (`std::map<int, std::string>`, values 0-999 chars, erase and re-insert) | 0.070873 | 0.076818 | 0.081500 |
+| perf_cookmem_7 | 50k free chunks of the same 1KB size, then merging with free neighbors | 0.032767 | 0.016749 | 0.018463 |
+| perf_cookmem_8 | Fragmentation and best-fit search (sizes 256 B-8 KB, refill the holes) | 0.062041 | 0.055891 | 0.062210 |
+| perf_cookmem_9 | Interleaved `realloc` growth up to 32KB | 0.230273 | 0.054374 | 0.057484 |
+| perf_cookmem_10 | Large blocks (128KB-4MB) going straight to the arena | 0.013566 | 0.003178 | 0.003294 |
+| perf_cookmem_11 | Sliding window (FIFO) of 1024 live blocks, 16-2047 bytes | 0.073300 | 0.095610 | 0.096796 |
+| perf_cookmem_12 | 10k vectors grown in interleaved order | 0.019267 | 0.017617 | 0.019905 |
 
 Who CookMem Is For
 ==================

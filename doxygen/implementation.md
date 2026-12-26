@@ -295,7 +295,11 @@ walked, since that changes the chunks while they are walked.
   cached (see \ref behavior "Detailed Behavior").
 * cookmem::CachedArena keeps freed segments in a size tree and hands out the
   smallest one that is large enough, whole.  It never splits or merges
-  segments.
+  segments.  If none is large enough, it first returns the smallest cached
+  segments to the underlying arena until the segments in use, in the cache and
+  requested are together at most twice the peak size in use, including the
+  request.  Otherwise, requests that grow slowly would never fit, and every
+  segment would stay in the cache.
 
 Memory is not returned within a segment: a segment that is partly in use
 keeps all of its memory.
