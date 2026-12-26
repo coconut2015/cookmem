@@ -773,7 +773,8 @@ public:
     {
         void* ptr = m_arena.getSegment (size);
         // The segment can be larger than requested, so check it afterwards.
-        if (ptr != nullptr && m_arena.getTotalSize () > m_maxSize)
+        if (ptr != nullptr &&
+            m_arena.getTotalSize () > m_maxSize)
         {
             m_arena.freeSegment (ptr, size);
             ptr = nullptr;

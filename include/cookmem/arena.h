@@ -295,7 +295,8 @@ public:
             const std::size_t requestSize = size;
             seg = m_arena.getSegment(size);
             // The cached segments may take up the memory that is needed.
-            while (seg == nullptr && releaseSmallest ())
+            while (seg == nullptr &&
+                   releaseSmallest ())
             {
                 // An arena can change the size even if it fails.
                 size = requestSize;
