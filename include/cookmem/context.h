@@ -375,6 +375,11 @@ public:
      * are entirely free are released to the arena.  A smaller interval keeps
      * the footprint smaller, but releases and obtains segments more often.
      *
+     * A pass also runs before a new segment is obtained if the footprint is at
+     * least DEFAULT_TRIM_FOOTPRINT and has doubled from its
+     * lowest value since the last pass.  The count of deallocations then
+     * starts again.
+     *
      * @param   interval
      *          the number of deallocations between the passes.  The default
      *          is DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL.  1 (or 0) releases

@@ -40,6 +40,11 @@ const std::size_t ALLOCATION_ALIGNMENT = sizeof (std::size_t) * 2;
  */
 const std::size_t DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL = 4095;
 /**
+ * The smallest footprint at which the empty segments are also released when the
+ * footprint has doubled from its lowest value since the last trimming pass.
+ */
+const std::size_t DEFAULT_TRIM_FOOTPRINT = 1024 * 1024;
+/**
  * The default allocation size at which a freed allocation releases its own
  * segment right away (see MemContext::setImmediateReleaseThreshold ()).
  */
