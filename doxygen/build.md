@@ -8,7 +8,9 @@ CookMem in your own project, see \ref install "Installation".
 ### Prerequisites
 
 * [CMake](https://cmake.org/) 3.14 or later.
-* A C++11 compiler, such as GCC, Clang or Visual Studio.
+* A C++ compiler, such as GCC, Clang or Visual Studio.  The library needs only
+  C++11, but the test and the example of cookmem::MemResource need C++17 and a
+  standard library with `<memory_resource>`, such as that of GCC 9 or later.
 * For code coverage (`cov` builds on Linux): `gcov`, `lcov` and `genhtml`.
 * For documentation: [Doxygen](https://www.doxygen.nl/) and
   [Graphviz](https://graphviz.org/) (for the class diagrams).
