@@ -461,6 +461,149 @@ testTreeBinIndex ()
     return 0;
 }
 
+/**
+ * An arena that has no segments larger than a maximum size.
+ */
+class MaxSizeArena
+{
+public:
+    MaxSizeArena ()
+    : m_arena (0),
+      m_maxSize (~static_cast<std::size_t> (0)),
+      m_numRefused (0)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        if (size > m_maxSize)
+        {
+            ++m_numRefused;
+            return nullptr;
+        }
+        return m_arena.getSegment (size);
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        return m_arena.freeSegment (ptr, size);
+    }
+
+    void
+    releaseAll ()
+    {
+    }
+
+    cookmem::MmapArena  m_arena;
+    std::size_t         m_maxSize;
+    int                 m_numRefused;
+};
+
+/**
+ * If the arena refuses the segment with extra room, reallocate () asks for
+ * the size needed.
+ */
+static int
+testGrowWithoutRoom ()
+{
+    const std::size_t SIZE = 100000;
+    MaxSizeArena arena;
+    cookmem::NoActionMemLogger logger;
+    cookmem::MemContext<MaxSizeArena, cookmem::NoActionMemLogger> memCtx (arena, logger);
+
+    void* ptr = memCtx.allocate (SIZE);
+    ASSERT_NE (nullptr, ptr);
+    std::memset (ptr, 1, SIZE);
+
+    arena.m_maxSize = SIZE + 1000;
+    ptr = memCtx.reallocate (ptr, SIZE + 100);
+    ASSERT_NE (nullptr, ptr);
+    ASSERT_EQ (1, arena.m_numRefused);
+    ASSERT_EQ (true, isFilled (ptr, SIZE, 1));
+
+    // Both sizes are refused, and the memory is unchanged.
+    ASSERT_EQ (nullptr, memCtx.reallocate (ptr, SIZE + 2000));
+    ASSERT_EQ (3, arena.m_numRefused);
+    ASSERT_EQ (true, isFilled (ptr, SIZE, 1));
+    memCtx.validate ();
+    return 0;
+}
+
+/**
+ * Large memory that grows in small steps is not moved at each step, but
+ * larger steps and other allocations get no extra room.
+ */
+template<class Context>
+static int
+testGrowInSmallSteps ()
+{
+    const std::size_t SIZE = 100000;
+    {
+        Context memCtx;
+        memCtx.setImmediateReleaseThreshold (1);
+        unsigned char* ptr = static_cast<unsigned char*> (memCtx.allocate (SIZE));
+        ASSERT_NE (nullptr, ptr);
+        std::memset (ptr, 1, SIZE);
+        int numMoves = 0;
+        for (std::size_t size = SIZE + 16; size <= 3 * SIZE; size += 16)
+        {
+            const std::uintptr_t oldAddress = reinterpret_cast<std::uintptr_t> (ptr);
+            ptr = static_cast<unsigned char*> (memCtx.reallocate (ptr, size));
+            ASSERT_NE (nullptr, ptr);
+            numMoves += reinterpret_cast<std::uintptr_t> (ptr) != oldAddress;
+            std::memset (ptr + size - 16, 1, 16);
+        }
+        // 1/8 more at each move: about 10 moves.
+        ASSERT_EQ (true, numMoves < 20);
+        ASSERT_EQ (true, isFilled (ptr, 3 * SIZE, 1));
+        memCtx.validate ();
+        memCtx.deallocate (ptr);
+        ASSERT_EQ (0u, memCtx.getFootprint ());
+    }
+
+    // The footprint of memory of twice the size.
+    std::size_t footprint;
+    {
+        Context memCtx;
+        ASSERT_NE (nullptr, memCtx.allocate (2 * SIZE));
+        footprint = memCtx.getFootprint ();
+        ASSERT_EQ (true, footprint < 2 * SIZE + 100);
+    }
+
+    // Doubling the size gives no extra room.
+    {
+        Context memCtx;
+        memCtx.setImmediateReleaseThreshold (1);
+        void* ptr = memCtx.allocate (SIZE);
+        ptr = memCtx.reallocate (ptr, 2 * SIZE);
+        ASSERT_NE (nullptr, ptr);
+        ASSERT_EQ (footprint, memCtx.getFootprint ());
+    }
+
+    // The extra room is left out if it does not fit in the footprint limit.
+    {
+        Context memCtx;
+        memCtx.setImmediateReleaseThreshold (1);
+        void* ptr = memCtx.allocate (SIZE);
+        ASSERT_NE (nullptr, ptr);
+        std::memset (ptr, 1, SIZE);
+        const std::size_t oldFootprint = memCtx.getFootprint ();
+        memCtx.setFootprintLimit (2 * oldFootprint + 100);
+        ptr = memCtx.reallocate (ptr, SIZE + 16);
+        ASSERT_NE (nullptr, ptr);
+        ASSERT_EQ (true, isFilled (ptr, SIZE, 1));
+        ASSERT_EQ (true, memCtx.getFootprint () <= oldFootprint + 32);
+
+        // Without room for the memory itself, it is unchanged.
+        ASSERT_EQ (nullptr, memCtx.reallocate (ptr, SIZE + 1000));
+        ASSERT_EQ (true, isFilled (ptr, SIZE, 1));
+        memCtx.validate ();
+    }
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -477,6 +620,9 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testPreferBetterFit<cookmem::PtrAVLTree> ());
         ASSERT_EQ (0, testImmediateRelease ());
         ASSERT_EQ (0, testTreeBinIndex ());
+        ASSERT_EQ (0, testGrowWithoutRoom ());
+        ASSERT_EQ (0, testGrowInSmallSteps<cookmem::SimpleMemContext<>> ());
+        ASSERT_EQ (0, testGrowInSmallSteps<cookmem::SimpleMemContext<cookmem::MallocArena>> ());
     }
     catch (const unittest::UnitTestException& ex)
     {

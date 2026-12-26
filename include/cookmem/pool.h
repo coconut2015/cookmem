@@ -811,15 +811,7 @@ public:
     T*
     allocate (size_type userSize)
     {
-        MemAllocType_et allocType;
-        MemChunk* chunk = allocateChunk (getMinAllocSize (userSize), allocType);
-        if (chunk == nullptr)
-        {
-            m_logger.logAllocation (nullptr, userSize, MEM_ALLOC_BIG);
-            return nullptr;
-        }
-        setUsed (chunk, userSize);
-        return getUserPointer (chunk, allocType);
+        return allocateWithRoom (userSize, 0);
     }
 
     /**
@@ -915,7 +907,8 @@ public:
      *
      * The memory is resized in place when possible (see resizeInPlace ()).
      * Otherwise new memory is allocated, the data is copied, and the old
-     * memory is freed.
+     * memory is freed.  If large memory grows by a small step and needs a new
+     * segment, the segment has room for more such steps when possible.
      *
      * @param   ptr
      *          the current memory pointer.
@@ -940,7 +933,18 @@ public:
 
         // allocate () fails for a request too large to represent.
         size_type oldUserSize = checkUserSize (mem2Chunk (ptr));
-        T* newPtr = allocate (newUserSize);
+
+        // Large memory usually fills its segment, so without extra room each
+        // small step would copy all of it to a new segment.  Memory that
+        // grows by larger steps is not copied often, and does not need it.
+        size_type extraSize = newUserSize / 8;
+        if (newUserSize < DEFAULT_MIN_SEGMENT_SIZE ||
+            (newUserSize > oldUserSize && newUserSize - oldUserSize >= extraSize))
+        {
+            extraSize = 0;
+        }
+
+        T* newPtr = allocateWithRoom (newUserSize, extraSize);
         if (newPtr)
         {
             memcpy (newPtr, ptr, oldUserSize);
@@ -1719,6 +1723,31 @@ private:
     }
 
     /**
+     * Allocate memory from the memory pool.
+     *
+     * @param   userSize
+     *          memory request size.
+     * @param   extraSize
+     *          the free space to leave after the memory if it needs a new
+     *          segment (see arenaAlloc ()).
+     * @return  the memory region that is at least the request size.
+     *          nullptr if the request cannot be satisfied.
+     */
+    inline T*
+    allocateWithRoom (size_type userSize, size_type extraSize)
+    {
+        MemAllocType_et allocType;
+        MemChunk* chunk = allocateChunk (getMinAllocSize (userSize), allocType, extraSize);
+        if (chunk == nullptr)
+        {
+            m_logger.logAllocation (nullptr, userSize, MEM_ALLOC_BIG);
+            return nullptr;
+        }
+        setUsed (chunk, userSize);
+        return getUserPointer (chunk, allocType);
+    }
+
+    /**
      * Find or allocate a free chunk that can hold the allocation size.  The
      * chunk is not marked as used.
      *
@@ -1726,10 +1755,13 @@ private:
      *          the allocation size, including the padding.
      * @param   allocType
      *          set to where the chunk came from.
+     * @param   extraSize
+     *          the free space to leave after the chunk if it needs a new
+     *          segment (see arenaAlloc ()).
      * @return  the chunk, or nullptr if the request cannot be satisfied.
      */
     inline     MemChunk*
-    allocateChunk (size_type allocSize, MemAllocType_et& allocType)
+    allocateChunk (size_type allocSize, MemAllocType_et& allocType, size_type extraSize = 0)
     {
         size_type  chunkSize;
 
@@ -1828,7 +1860,7 @@ private:
          */
         if (chunk == nullptr)
         {
-            chunk = arenaAlloc (chunkSize);
+            chunk = arenaAlloc (chunkSize, extraSize);
             allocType = MEM_ALLOC_ARENA;
         }
 
@@ -1953,11 +1985,14 @@ private:
      *
      * @param   chunkSize
      *          the desired memory chunk size.
+     * @param   extraSize
+     *          the free space to leave after the chunk, so that it can grow in
+     *          place.  It is left out if there is no segment of that size.
      * @return  the chunk that fit the chunkSize.  The remaining chunk is
      *          saved.
      */
     MemChunk*
-    arenaAlloc (size_type chunkSize)
+    arenaAlloc (size_type chunkSize, size_type extraSize)
     {
         size_type estSize;             /* allocation size */
 
@@ -1973,8 +2008,17 @@ private:
         /*
          * Request memory segments from arena.
          */
-        size_type segSize = estSize;
-        MemSegment* seg = getSegmentWithinLimit (segSize);
+        MemSegment* seg = nullptr;
+        size_type segSize = estSize + extraSize;
+        if (segSize > estSize)
+        {
+            seg = getSegmentWithinLimit (segSize);
+        }
+        if (seg == nullptr)
+        {
+            segSize = estSize;
+            seg = getSegmentWithinLimit (segSize);
+        }
         if (seg == nullptr && m_footprintLimit != 0)
         {
             // Empty segments count toward the footprint until the next
