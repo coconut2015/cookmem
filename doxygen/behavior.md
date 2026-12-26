@@ -106,6 +106,29 @@ their allocator was created.  They must also be destroyed before their
 context ends: when the thread exits, or when the cookmem::TLSContextScope
 ends.
 
+Assigning or swapping such containers can change their context.  A container
+that is copy-assigned or move-assigned takes the allocator of the source, and
+`swap ()` exchanges the allocators.  To keep a result after a
+cookmem::TLSContextScope ends, copy the elements instead of assigning the
+container:
+
+    std::vector<int, MyAllocator> result;
+    {
+        cookmem::TLSContextScope<MyContext, MyTag> scope;
+        std::vector<int, MyAllocator> values (1000, 42);
+
+        // Wrong: result would use the context of the scope, and its memory
+        // would be gone when the scope ends.
+        // result = values;
+
+        // Right: result keeps its own context.
+        result.assign (values.begin (), values.end ());
+    }
+
+This is not enough if the elements have such an allocator themselves, such as
+strings in a vector: copying an element can also give the copy the context of
+the scope.
+
 When a thread exits normally, the thread-local context is destroyed and its
 memory is returned to the system.  If a thread could end without running
 thread-local destructors, release the memory before that point:
