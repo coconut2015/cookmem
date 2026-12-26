@@ -13,7 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <cstring>
 #include <iostream>
+#include <map>
+#include <random>
+#include <vector>
 
 #include <cookmem.h>
 #include "unittest.h"
@@ -306,6 +310,330 @@ testMallocArena ()
     return 0;
 }
 
+/**
+ * One buffer at a time, each slightly larger than the one before, so that no
+ * cached segment is ever large enough.  The cache must not keep all of them.
+ */
+template<class TreeType>
+static int
+testLimitCache ()
+{
+    CountingArena arena;
+    {
+        typedef cookmem::CachedArena<CountingArena, TreeType> Arena;
+        Arena cachedArena (arena);
+        cookmem::NoActionMemLogger logger;
+        cookmem::MemContext<Arena, cookmem::NoActionMemLogger> memCtx (cachedArena, logger);
+
+        for (std::size_t i = 0; i < 200; ++i)
+        {
+            void* ptr = memCtx.allocate (300000 + i * 16);
+            ASSERT_NE (nullptr, ptr);
+            memCtx.deallocate (ptr);
+            ASSERT_EQ (true, arena.getNumSegments () <= 2);
+        }
+    }
+    ASSERT_EQ (0, arena.getNumSegments ());
+
+    // Segments that were in use together all stay in the cache, also when a
+    // larger one is requested.
+    {
+        cookmem::CachedArena<CountingArena, TreeType> cachedArena (arena);
+        const int NUM_SEGMENTS = 10;
+        const std::size_t SIZE = 65536;
+        void* segments[NUM_SEGMENTS];
+        for (int round = 0; round < 3; ++round)
+        {
+            for (int i = 0; i < NUM_SEGMENTS; ++i)
+            {
+                std::size_t size = SIZE;
+                segments[i] = cachedArena.getSegment (size);
+                ASSERT_NE (nullptr, segments[i]);
+                ASSERT_EQ (SIZE + 0, size);
+            }
+            for (int i = 0; i < NUM_SEGMENTS; ++i)
+            {
+                cachedArena.freeSegment (segments[i], SIZE);
+            }
+            ASSERT_EQ (NUM_SEGMENTS + 0, arena.getNumSegments ());
+        }
+
+        std::size_t size = 2 * SIZE;
+        void* large = cachedArena.getSegment (size);
+        ASSERT_NE (nullptr, large);
+        ASSERT_EQ (NUM_SEGMENTS + 1, arena.getNumSegments ());
+
+        // With this one, the size of 16 segments is in use, and all 10 can
+        // stay in the cache.
+        std::size_t size2 = 14 * SIZE;
+        void* large2 = cachedArena.getSegment (size2);
+        ASSERT_NE (nullptr, large2);
+        ASSERT_EQ (NUM_SEGMENTS + 2, arena.getNumSegments ());
+
+        cachedArena.freeSegment (large, size);
+        cachedArena.freeSegment (large2, size2);
+
+        // 26 are cached, and the peak is 16.  With 15 requested, 17 can stay
+        // in the cache, so 9 of the 10 small ones are released.
+        std::size_t size3 = 15 * SIZE;
+        void* large3 = cachedArena.getSegment (size3);
+        ASSERT_NE (nullptr, large3);
+        ASSERT_EQ (4, arena.getNumSegments ());
+        // The larger ones are still in the cache.
+        ASSERT_EQ (large, cachedArena.getSegment (size));
+        ASSERT_EQ (large2, cachedArena.getSegment (size2));
+        ASSERT_EQ (4, arena.getNumSegments ());
+        cachedArena.freeSegment (large, size);
+        cachedArena.freeSegment (large2, size2);
+        cachedArena.freeSegment (large3, size3);
+        cachedArena.releaseAll ();
+        ASSERT_EQ (0, arena.getNumSegments ());
+    }
+    ASSERT_EQ (0, arena.getNumSegments ());
+    return 0;
+}
+
+/**
+ * A request that the underlying arena cannot satisfy does not count as used.
+ */
+static int
+testFailedRequest ()
+{
+    alignas (16) static char buffer[4096];
+    cookmem::FixedArena arena (buffer, sizeof (buffer));
+    cookmem::CachedArena<cookmem::FixedArena> cachedArena (arena);
+
+    std::size_t size = 2 * sizeof (buffer);
+    ASSERT_EQ (nullptr, cachedArena.getSegment (size));
+    size = 1000;
+    void* segment = cachedArena.getSegment (size);
+    ASSERT_NE (nullptr, segment);
+    ASSERT_EQ (sizeof (buffer), size);
+
+    // Too much to add to the size in use.
+    std::size_t hugeSize = ~static_cast<std::size_t> (0);
+    ASSERT_EQ (nullptr, cachedArena.getSegment (hugeSize));
+
+    // The segment is cached, and is still there after a failed request.
+    cachedArena.freeSegment (segment, size);
+    std::size_t largeSize = 2 * sizeof (buffer);
+    ASSERT_EQ (nullptr, cachedArena.getSegment (largeSize));
+    ASSERT_EQ (segment, cachedArena.getSegment (size));
+    cachedArena.freeSegment (segment, size);
+    return 0;
+}
+
+/**
+ * A failed request does not raise the limit of the cache.
+ */
+static int
+testFailedRequestLimit ()
+{
+    struct FailingArena : CountingArena
+    {
+        bool fail;
+
+        void*
+        getSegment (std::size_t& size)
+        {
+            return fail ? nullptr : CountingArena::getSegment (size);
+        }
+    };
+    FailingArena arena;
+    cookmem::CachedArena<FailingArena> cachedArena (arena);
+
+    arena.fail = true;
+    std::size_t size = 100 * 1024 * 1024;
+    ASSERT_EQ (nullptr, cachedArena.getSegment (size));
+
+    arena.fail = false;
+    for (std::size_t i = 0; i < 20; ++i)
+    {
+        size = 300000 + i * 16;
+        void* segment = cachedArena.getSegment (size);
+        ASSERT_NE (nullptr, segment);
+        cachedArena.freeSegment (segment, size);
+        ASSERT_EQ (true, arena.getNumSegments () <= 2);
+    }
+    return 0;
+}
+
+/**
+ * An arena that remembers its segments, to check what is returned to it.  It
+ * rounds sizes up to pages, so that segments are larger than requested.
+ */
+class TrackingArena
+{
+public:
+    static const std::size_t PAGE_SIZE_BYTES = 4096;
+
+    TrackingArena ()
+    : m_totalSize (0),
+      m_numRequests (0),
+      m_numErrors (0)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        ++m_numRequests;
+        size = (size + PAGE_SIZE_BYTES - 1) / PAGE_SIZE_BYTES * PAGE_SIZE_BYTES;
+        void* ptr = m_arena.getSegment (size);
+        if (ptr != nullptr)
+        {
+            m_segments[ptr] = size;
+            m_totalSize += size;
+        }
+        return ptr;
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        if (!isSegment (ptr, size))
+        {
+            // Do not throw, since this can be called by a destructor.
+            ++m_numErrors;
+            return false;
+        }
+        m_segments.erase (ptr);
+        m_totalSize -= size;
+        return m_arena.freeSegment (ptr, size);
+    }
+
+    /** Check if there is a segment with exactly this address and size. */
+    bool
+    isSegment (void* ptr, std::size_t size) const
+    {
+        std::map<void*, std::size_t>::const_iterator iter = m_segments.find (ptr);
+        return iter != m_segments.end () && iter->second == size;
+    }
+
+    /** The total size of the segments that were not returned. */
+    std::size_t getTotalSize () const { return m_totalSize; }
+    /** The number of calls to getSegment (). */
+    int getNumRequests () const { return m_numRequests; }
+    /** The number of wrong calls to freeSegment (). */
+    int getNumErrors () const { return m_numErrors; }
+
+private:
+    cookmem::MallocArena            m_arena;
+    std::map<void*, std::size_t>    m_segments;
+    std::size_t                     m_totalSize;
+    int                             m_numRequests;
+    int                             m_numErrors;
+};
+
+/**
+ * Random sizes, so that some of the segments in use come from the cache, and
+ * others are new.
+ */
+template<class TreeType>
+static int
+testMixedSegments ()
+{
+    struct Segment
+    {
+        unsigned char*  ptr;
+        std::size_t     size;
+        unsigned char   value;
+
+        /** Another segment would have written a different value. */
+        bool
+        isIntact () const
+        {
+            return ptr[0] == value && std::memcmp (ptr, ptr + 1, size - 1) == 0;
+        }
+    };
+
+    int numCached = 0;
+    int numNew = 0;
+    for (unsigned int seed = 0; seed < 20; ++seed)
+    {
+        std::mt19937 random (seed);
+        TrackingArena arena;
+        {
+            cookmem::CachedArena<TrackingArena, TreeType> cachedArena (arena);
+            std::vector<Segment> segments;
+            std::size_t usedSize = 0;
+            std::size_t peakSize = 0;
+            // From one segment at a time to many.
+            const std::size_t maxSegments = 1 + seed;
+
+            for (std::size_t i = 0; i < 1000; ++i)
+            {
+                if (segments.empty () ||
+                    (segments.size () < maxSegments && random () % 2 == 0))
+                {
+                    std::size_t requestSize = 1 + random () % 100000;
+                    if (random () % 4 == 0)
+                    {
+                        // These tend to grow, so that the cache has to release some.
+                        requestSize += i * 64;
+                    }
+                    const int numRequests = arena.getNumRequests ();
+                    std::size_t size = requestSize;
+                    Segment segment;
+                    segment.ptr = static_cast<unsigned char*> (cachedArena.getSegment (size));
+                    ASSERT_NE (nullptr, segment.ptr);
+                    ASSERT_EQ (true, size >= requestSize);
+                    // The real size of the segment is reported.
+                    ASSERT_EQ (true, arena.isSegment (segment.ptr, size));
+                    segment.size = size;
+                    segment.value = static_cast<unsigned char> (i);
+                    std::memset (segment.ptr, segment.value, size);
+                    segments.push_back (segment);
+
+                    usedSize += size;
+                    peakSize = (usedSize > peakSize) ? usedSize : peakSize;
+                    if (arena.getNumRequests () == numRequests)
+                    {
+                        ++numCached;
+                    }
+                    else
+                    {
+                        ++numNew;
+                        ASSERT_EQ (true, arena.getTotalSize () <= 2 * peakSize);
+                    }
+                }
+                else
+                {
+                    const std::size_t index = random () % segments.size ();
+                    const Segment segment = segments[index];
+                    // A segment in use must not be returned to the arena.
+                    ASSERT_EQ (true, arena.isSegment (segment.ptr, segment.size));
+                    ASSERT_EQ (true, segment.isIntact ());
+                    segments[index] = segments.back ();
+                    segments.pop_back ();
+                    cachedArena.freeSegment (segment.ptr, segment.size);
+                    usedSize -= segment.size;
+                }
+
+                if (i == 500)
+                {
+                    // Only the cached segments are returned.
+                    cachedArena.releaseAll ();
+                    ASSERT_EQ (usedSize, arena.getTotalSize ());
+                }
+            }
+
+            for (std::size_t i = 0; i < segments.size (); ++i)
+            {
+                ASSERT_EQ (true, arena.isSegment (segments[i].ptr, segments[i].size));
+                ASSERT_EQ (true, segments[i].isIntact ());
+                cachedArena.freeSegment (segments[i].ptr, segments[i].size);
+            }
+        }
+        ASSERT_EQ (true, arena.getTotalSize () == 0);
+        ASSERT_EQ (0, arena.getNumErrors ());
+    }
+    // The test is only useful if both happen often.
+    ASSERT_EQ (true, numCached > 100);
+    ASSERT_EQ (true, numNew > 100);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -317,6 +645,12 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testCachedMemContext ());
         ASSERT_EQ (0, testSharedArena ());
         ASSERT_EQ (0, testMallocArena ());
+        ASSERT_EQ (0, testLimitCache<cookmem::PtrRBTree> ());
+        ASSERT_EQ (0, testLimitCache<cookmem::PtrAVLTree> ());
+        ASSERT_EQ (0, testFailedRequest ());
+        ASSERT_EQ (0, testFailedRequestLimit ());
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrRBTree> ());
+        ASSERT_EQ (0, testMixedSegments<cookmem::PtrAVLTree> ());
     }
     catch (const unittest::UnitTestException& ex)
     {

@@ -169,6 +169,11 @@ private:
  * CachedArena is used to cache the segments released and see if they can be
  * reused in the future segment request.
  *
+ * When no cached segment is large enough for a request, it returns the
+ * smallest cached segments to the underlying arena as needed, so that the
+ * segments in use and in the cache are together at most about twice as large as
+ * the segments that were in use at any one time.
+ *
  * This class implements the interface of MemArena without explicitly
  * inheriting from it.  This is to avoid the overhead of virtual function
  * calls and allows inlining of the functions.
@@ -194,7 +199,10 @@ public:
      */
     CachedArena (Arena& arena)
     : m_arena (arena),
-      m_tree ()
+      m_tree (),
+      m_cachedSize (0),
+      m_usedSize (0),
+      m_peakUsedSize (0)
     {
     }
 
@@ -213,7 +221,8 @@ public:
      * Allocate an arena segment.
      *
      * It first checks if there is a cached segment that could satisfy the request.
-     * If not, it calls the actual memory arena to allocate the segment.
+     * If not, it calls the actual memory arena to allocate the segment.  It
+     * can return cached segments to that arena first, to limit the cache.
      *
      * @param [in,out]  size
      *          the size of the page.  This value is updated upon successful
@@ -226,9 +235,23 @@ public:
         void* seg = m_tree.remove(size);
         if (seg)
         {
-            return seg;
+            m_cachedSize -= size;
         }
-        return m_arena.getSegment(size);
+        else
+        {
+            limitCache (size);
+            seg = m_arena.getSegment(size);
+            if (seg == nullptr)
+            {
+                return nullptr;
+            }
+        }
+        m_usedSize += size;
+        if (m_usedSize > m_peakUsedSize)
+        {
+            m_peakUsedSize = m_usedSize;
+        }
+        return seg;
     }
 
     /**
@@ -247,6 +270,8 @@ public:
     freeSegment (void* ptr, std::size_t size)
     {
         m_tree.add (ptr, size);
+        m_cachedSize += size;
+        m_usedSize -= size;
         return false;
     }
 
@@ -257,21 +282,67 @@ public:
     void
     releaseAll ()
     {
-        for (;;)
+        while (releaseSmallest ())
         {
-            std::size_t size = 0;
-            void* seg = m_tree.remove (size);
-            if (seg == nullptr)
-            {
-                break;
-            }
-            m_arena.freeSegment (seg, size);
         }
     }
 
 private:
+    /**
+     * Return the smallest cached segment to the underlying arena.
+     *
+     * @return  false if there are no cached segments.
+     */
+    bool
+    releaseSmallest ()
+    {
+        std::size_t size = 0;
+        void* seg = m_tree.remove (size);
+        if (seg == nullptr)
+        {
+            return false;
+        }
+        m_cachedSize -= size;
+        m_arena.freeSegment (seg, size);
+        return true;
+    }
+
+    /**
+     * Make room for a new segment.  Without a limit, requests that grow
+     * slowly would never fit in a cached segment, and the cache would keep
+     * all of the segments.
+     *
+     * @param   size
+     *          the size of the new segment.
+     */
+    void
+    limitCache (std::size_t size)
+    {
+        const std::size_t usedSize = m_usedSize + size;
+        if (usedSize < size)
+        {
+            // No arena can provide this much.
+            return;
+        }
+        const std::size_t peakSize = (usedSize > m_peakUsedSize) ? usedSize : m_peakUsedSize;
+
+        // The same as m_cachedSize + usedSize > 2 * peakSize, which can
+        // overflow on 32-bit platforms.
+        while (m_cachedSize > peakSize &&
+               m_cachedSize - peakSize > peakSize - usedSize &&
+               releaseSmallest ())
+        {
+        }
+    }
+
     Arena&      m_arena;
     PtrTreeType m_tree;
+    /** The total size of the cached segments. */
+    std::size_t m_cachedSize;
+    /** The total size of the segments in use. */
+    std::size_t m_usedSize;
+    /** The largest value of m_usedSize so far. */
+    std::size_t m_peakUsedSize;
 };
 
 
