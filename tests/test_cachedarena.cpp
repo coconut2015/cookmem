@@ -414,7 +414,8 @@ testFailedRequest ()
     std::size_t hugeSize = ~static_cast<std::size_t> (0);
     ASSERT_EQ (nullptr, cachedArena.getSegment (hugeSize));
 
-    // The segment is cached, and is still there after a failed request.
+    // The cached segment is returned to make room, which is not enough.  The
+    // buffer can be used again after that.
     cachedArena.freeSegment (segment, size);
     std::size_t largeSize = 2 * sizeof (buffer);
     ASSERT_EQ (nullptr, cachedArena.getSegment (largeSize));
@@ -751,6 +752,151 @@ testMaxCachedSizeContext ()
     return 0;
 }
 
+/**
+ * An arena with a limited amount of memory.  It changes the size even if a
+ * request fails.
+ */
+class LimitedArena
+{
+public:
+    LimitedArena (std::size_t maxSize = 3 * 1024 * 1024)
+    : m_maxSize (maxSize)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        void* ptr = m_arena.getSegment (size);
+        // The segment can be larger than requested, so check it afterwards.
+        if (ptr != nullptr && m_arena.getTotalSize () > m_maxSize)
+        {
+            m_arena.freeSegment (ptr, size);
+            ptr = nullptr;
+        }
+        if (ptr == nullptr)
+        {
+            size = 1;
+        }
+        return ptr;
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        return m_arena.freeSegment (ptr, size);
+    }
+
+    void
+    releaseAll ()
+    {
+    }
+
+    const TrackingArena&
+    getTrackingArena () const
+    {
+        return m_arena;
+    }
+
+private:
+    TrackingArena   m_arena;
+    std::size_t     m_maxSize;
+};
+
+/**
+ * Cached segments must not make a request fail that would fit without them.
+ *
+ * @param   maxCachedSize
+ *          the limit for the cache.  0 for the automatic limit.
+ */
+template<class TreeType>
+static int
+testReleaseForRequest (std::size_t maxCachedSize)
+{
+    const std::size_t SIZE = 65536;
+    const int NUM_SEGMENTS = 4;
+
+    LimitedArena arena (5 * SIZE);
+    const TrackingArena& trackingArena = arena.getTrackingArena ();
+    cookmem::CachedArena<LimitedArena, TreeType> cachedArena (arena);
+    cachedArena.setMaxCachedSize (maxCachedSize);
+
+    void* segments[NUM_SEGMENTS];
+    for (int i = 0; i < NUM_SEGMENTS; ++i)
+    {
+        std::size_t size = SIZE;
+        segments[i] = cachedArena.getSegment (size);
+        ASSERT_NE (nullptr, segments[i]);
+    }
+    for (int i = 0; i < NUM_SEGMENTS; ++i)
+    {
+        cachedArena.freeSegment (segments[i], SIZE);
+    }
+    ASSERT_EQ (4 * SIZE, trackingArena.getTotalSize ());
+
+    // Only one has to be returned, and the other three stay in the cache.
+    std::size_t size = 2 * SIZE;
+    void* segment = cachedArena.getSegment (size);
+    ASSERT_NE (nullptr, segment);
+    ASSERT_EQ (2 * SIZE, size);
+    ASSERT_EQ (5 * SIZE, trackingArena.getTotalSize ());
+
+    // This does not fit in any case.  The segment in use is not affected.
+    std::size_t largeSize = 4 * SIZE;
+    ASSERT_EQ (nullptr, cachedArena.getSegment (largeSize));
+    ASSERT_EQ (2 * SIZE, trackingArena.getTotalSize ());
+    ASSERT_EQ (true, trackingArena.isSegment (segment, size));
+
+    // This only fits if there is nothing left in the cache.
+    std::size_t restSize = 3 * SIZE;
+    void* rest = cachedArena.getSegment (restSize);
+    ASSERT_NE (nullptr, rest);
+    cachedArena.freeSegment (rest, restSize);
+    cachedArena.freeSegment (segment, size);
+    cachedArena.releaseAll ();
+    ASSERT_EQ (true, trackingArena.getTotalSize () == 0);
+
+    // The smallest cached segment is returned first.
+    std::size_t smallSize = SIZE;
+    void* small1 = cachedArena.getSegment (smallSize);
+    segment = cachedArena.getSegment (size);
+    ASSERT_NE (nullptr, small1);
+    ASSERT_NE (nullptr, segment);
+    cachedArena.freeSegment (small1, smallSize);
+    cachedArena.freeSegment (segment, size);
+    rest = cachedArena.getSegment (restSize);
+    ASSERT_NE (nullptr, rest);
+    ASSERT_EQ (5 * SIZE, trackingArena.getTotalSize ());
+    ASSERT_EQ (true, trackingArena.isSegment (segment, size));
+    cachedArena.freeSegment (rest, restSize);
+
+    cachedArena.releaseAll ();
+    ASSERT_EQ (true, trackingArena.getTotalSize () == 0);
+    ASSERT_EQ (0, trackingArena.getNumErrors ());
+    return 0;
+}
+
+/**
+ * The same with a memory context.
+ */
+static int
+testReleaseForRequestContext ()
+{
+    cookmem::CachedMemContext<LimitedArena> memCtx;
+    void* ptr1 = memCtx.allocate (1000000);
+    void* ptr2 = memCtx.allocate (1000000);
+    ASSERT_NE (nullptr, ptr1);
+    ASSERT_NE (nullptr, ptr2);
+    memCtx.deallocate (ptr1);
+    memCtx.deallocate (ptr2);
+
+    // The arena has 3 MB, of which 2 MB are now in the cache.
+    void* ptr3 = memCtx.allocate (1900000);
+    ASSERT_NE (nullptr, ptr3);
+    memCtx.deallocate (ptr3);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -773,6 +919,11 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testMaxCachedSize<cookmem::PtrRBTree> ());
         ASSERT_EQ (0, testMaxCachedSize<cookmem::PtrAVLTree> ());
         ASSERT_EQ (0, testMaxCachedSizeContext ());
+        ASSERT_EQ (0, testReleaseForRequest<cookmem::PtrRBTree> (0));
+        ASSERT_EQ (0, testReleaseForRequest<cookmem::PtrAVLTree> (0));
+        ASSERT_EQ (0, testReleaseForRequest<cookmem::PtrRBTree> (1000000));
+        ASSERT_EQ (0, testReleaseForRequest<cookmem::PtrAVLTree> (1000000));
+        ASSERT_EQ (0, testReleaseForRequestContext ());
     }
     catch (const unittest::UnitTestException& ex)
     {

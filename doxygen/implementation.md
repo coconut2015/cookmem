@@ -306,7 +306,8 @@ walked, since that changes the chunks while they are walked.
   request.  Otherwise, requests that grow slowly would never fit, and every
   segment would stay in the cache.  A limit set with `setMaxCachedSize ()`
   replaces this one: it only counts cached segments, and is applied each time a
-  segment is freed.
+  segment is freed.  If the underlying arena cannot provide a new segment, the
+  smallest cached segments are returned to it until it can.
 
 Memory is not returned within a segment: a segment that is partly in use
 keeps all of its memory.
