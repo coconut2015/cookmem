@@ -272,7 +272,9 @@ public:
      *
      * It first checks if there is a cached segment that could satisfy the request.
      * If not, it calls the actual memory arena to allocate the segment.  It
-     * can return cached segments to that arena first, to limit the cache.
+     * can return cached segments to that arena first, to limit the cache.  If
+     * that arena cannot provide the segment, the cached segments are returned
+     * to it, smallest first, until it can.
      *
      * @param [in,out]  size
      *          the size of the page.  This value is updated upon successful
@@ -290,7 +292,16 @@ public:
         else
         {
             limitCache (size);
+            const std::size_t requestSize = size;
             seg = m_arena.getSegment(size);
+            // The cached segments may take up the memory that is needed.
+            while (seg == nullptr &&
+                   releaseSmallest ())
+            {
+                // An arena can change the size even if it fails.
+                size = requestSize;
+                seg = m_arena.getSegment(size);
+            }
             if (seg == nullptr)
             {
                 return nullptr;

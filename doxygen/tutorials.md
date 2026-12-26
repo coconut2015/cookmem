@@ -80,9 +80,9 @@ larger than the limit is not cached at all.  Contexts that share the arena share
 the limit, and 0 returns to the automatic limit.  `getCachedSize ()` returns the
 current total size of the cached segments, which helps to choose a limit.
 
-With a fixed limit, cached segments are not returned to make room for a new one.
-If the underlying arena can only provide a limited amount of memory, choose a
-limit that leaves enough for new segments.
+If the underlying arena cannot provide a new segment, cached segments are
+returned to it, smallest first, until it can.  A request that is too large in any
+case therefore empties the cache.
 
 Otherwise, the arena keeps cached segments until it is destroyed or its
 `releaseAll ()` is called, which returns them to the underlying arena.  A
