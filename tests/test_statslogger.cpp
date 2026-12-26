@@ -23,7 +23,7 @@ typedef cookmem::SimpleMemContext<cookmem::MmapArena, cookmem::StatsLogger> Stat
  * Check that the bytes StatsLogger counts as allocated match the sizes the
  * context reports, which needs the pool to log the same size for an
  * allocation, a reallocation and a deallocation.  Without the exact size,
- * the size is rounded up to the alignment.
+ * the size can be larger than the requested size.
  */
 static bool
 statsMatch (StatsContext& memCtx, const std::vector<void*>& ptrs)

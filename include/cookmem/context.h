@@ -278,7 +278,9 @@ public:
      * If we are storing the exact size of the pointer, then the result
      * can match the exact size of user's allocation.
      *
-     * Otherwise, the result is the aligned size.
+     * Otherwise, the result is the usable size.  It can be larger than the
+     * requested size, because of the alignment, the minimum chunk size, or a
+     * rest of the memory chunk that was too small to split off.
      *
      * @param   ptr
      *          A pointer.

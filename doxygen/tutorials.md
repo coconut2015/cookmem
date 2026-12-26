@@ -96,8 +96,10 @@ pool that is about to be destroyed.
 \section querying Querying Pointer Information
 
 cookmem can report the allocated size of a pointer. By default, cookmem does
-not keep track of the exact allocated size. However, an option can be enabled
-to save the exact size. This option does not use extra memory, but it does
+not keep track of the exact allocated size, and reports the usable size. It can
+be larger than the requested size, because of the alignment, the minimum chunk
+size, or a rest of the memory chunk that was too small to split off. However, an
+option can be enabled to save the exact size. This option does not use extra memory, but it does
 require additional bookkeeping time.
 
 Additionally, cookmem can determine whether a pointer is valid.
@@ -170,8 +172,7 @@ does nothing, so the statistics cost nothing unless you ask for them.
 
 Byte counts use the sizes that `getSize ()` reports: the requested sizes
 when the exact size is stored (see \ref querying "Querying Pointer
-Information"), and otherwise the requested sizes rounded up to the
-alignment.
+Information"), and otherwise the usable sizes, which can be larger.
 
 `releaseAll ()` and destroying the context free all remaining allocations, and
 cookmem::StatsLogger counts them as freed.  Use a separate

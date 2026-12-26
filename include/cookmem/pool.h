@@ -1284,7 +1284,9 @@ public:
      * If we are storing the exact size of the pointer, then the result
      * can match the exact size of user's allocation.
      *
-     * Otherwise, the result is the aligned size.
+     * Otherwise, the result is the usable size.  It can be larger than the
+     * requested size, because of the alignment, the minimum chunk size, or a
+     * rest of the memory chunk that was too small to split off.
      *
      * @param   ptr
      *          A pointer.
@@ -2345,7 +2347,7 @@ private:
     {
         T* userPtr = chunk2Mem (chunk);
         // Log the size the chunk reports, which deallocate () logs too.
-        // Without the exact size, it is the requested size rounded up.
+        // Without the exact size, it can be larger than the requested size.
         m_logger.logAllocation (userPtr, chunk->getUserSize (), allocType);
         return userPtr;
     }

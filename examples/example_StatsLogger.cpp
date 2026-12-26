@@ -43,7 +43,8 @@ main (int argc, const char* argv[])
     std::cout << "Allocations: " << stats.getNumAllocations () << std::endl;
     std::cout << "Deallocations: " << stats.getNumDeallocations () << std::endl;
 
-    // Sizes are the sizes requested by the user, not the chunk sizes.
+    // Sizes are the sizes that getSize () reports.  They can be larger than
+    // the requested sizes, unless the exact sizes are stored.
     std::cout << "Bytes currently allocated: " << stats.getCurrentAllocated () << std::endl;
     std::cout << "Peak bytes allocated: " << stats.getPeakAllocated () << std::endl;
 

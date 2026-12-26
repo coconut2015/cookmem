@@ -22,7 +22,8 @@
 #include "unittest.h"
 
 /**
- * The usable size of an allocation when the exact size is not stored: the
+ * The usable size of an allocation when the exact size is not stored, if it
+ * is not smaller than the minimum and no rest of the chunk is left: the
  * request plus the chunk header, rounded up to ALLOCATION_ALIGNMENT, minus the
  * header.
  * The header is two size_t, so it is 16 bytes on 64-bit platforms and 8
