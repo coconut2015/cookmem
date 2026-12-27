@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <list>
 #include <limits>
+#include <map>
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -428,6 +429,48 @@ testDefaultConstructor ()
     return 0;
 }
 
+/**
+ * A context can have a value type other than void.  Containers rebind the
+ * allocator to their nodes, so it has to free other types too.
+ */
+static int
+testTypedContext ()
+{
+    typedef cookmem::SimpleMemContext<cookmem::MmapArena, cookmem::StatsLogger, cookmem::PtrRBTree, int> IntContext;
+    typedef cookmem::MemContextProvider<IntContext> Provider;
+    typedef cookmem::Allocator<int, Provider> IntAllocator;
+    typedef cookmem::Allocator<std::pair<const int, int>, Provider> PairAllocator;
+    struct alignas (64) Aligned
+    {
+        char data[64];
+    };
+    typedef cookmem::Allocator<Aligned, Provider> AlignedAllocator;
+
+    IntContext context;
+    {
+        IntAllocator allocator (context);
+        std::vector<int, IntAllocator> values (allocator);
+        std::list<int, IntAllocator> list (allocator);
+        std::map<int, int, std::less<int>, PairAllocator> map ((PairAllocator (allocator)));
+        std::vector<Aligned, AlignedAllocator> aligned (3, Aligned (), AlignedAllocator (allocator));
+        for (int i = 0; i < 100; ++i)
+        {
+            values.push_back (i);
+            list.push_back (i);
+            map[i] = i;
+        }
+        list.pop_front ();
+        map.erase (0);
+        ASSERT_EQ (std::size_t (99), list.size ());
+        ASSERT_EQ (std::size_t (99), map.size ());
+        ASSERT_EQ (1, list.front ());
+        ASSERT_EQ (99, map[99]);
+        ASSERT_NE (std::size_t (0), context.getLogger ().getStats ().getCurrentAllocated ());
+    }
+    ASSERT_EQ (std::size_t (0), context.getLogger ().getStats ().getCurrentAllocated ());
+    return 0;
+}
+
 int
 main ()
 {
@@ -444,6 +487,7 @@ main ()
         ASSERT_EQ (0, testContainerSwap ());
         ASSERT_EQ (0, testAlignment ());
         ASSERT_EQ (0, testDefaultConstructor ());
+        ASSERT_EQ (0, testTypedContext ());
     }
     catch (const unittest::UnitTestException& ex)
     {
