@@ -350,6 +350,9 @@ public:
      * Set the maximum memory footprint limit.  Allocations that would need
      * new memory segments beyond this limit fail and return nullptr.
      *
+     * Segments cached by a CachedArena do not count.  An arena without a cache
+     * is a better choice with a limit, see SimpleMemContext.
+     *
      * @param   footprintLimit
      *          the maximum total size of the memory segments in bytes.
      *          0 means no limit.
@@ -712,6 +715,9 @@ struct CachedMemContainer
 /**
  * A cached memory context that creates a MemPool using self-contained arena
  * and logger.
+ *
+ * With a footprint limit, prefer SimpleMemContext.  See CachedArena for the
+ * reasons.
  *
  * This class is mostly used in cases when arena or logger both have default
  * constructors.

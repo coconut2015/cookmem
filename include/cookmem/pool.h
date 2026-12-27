@@ -722,6 +722,9 @@ public:
      * Set the maximum memory footprint limit.  Allocations that would need
      * new memory segments beyond this limit fail and return nullptr.
      *
+     * Segments cached by a CachedArena do not count.  An arena without a cache
+     * is a better choice with a limit, see SimpleMemContext.
+     *
      * @param   footprintLimit
      *          the maximum total size of the memory segments in bytes.
      *          0 means no limit.
