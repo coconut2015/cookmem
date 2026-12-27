@@ -75,6 +75,9 @@ public:
     /**
      * Constructor.
      *
+     * To pass flags by name, such as PAGE_READWRITE, include windows.h in your
+     * program.  The CookMem headers do not include it for desktop programs.
+     *
      * @param   minSize
      *          minimum segment size.  It should be noted that this value
      *          needs to be a multiple of 16.
