@@ -34,6 +34,7 @@ class ResizeArena
 public:
     ResizeArena ()
     : m_maxSize (~static_cast<std::size_t> (0)),
+      m_maxTotalSize (~static_cast<std::size_t> (0)),
       m_numGets (0),
       m_numResizes (0),
       m_numErrors (0)
@@ -51,6 +52,10 @@ public:
     void*
     getSegment (std::size_t& size)
     {
+        if (size > m_maxTotalSize - getTotalSize ())
+        {
+            return nullptr;
+        }
         void* ptr = std::malloc (size);
         if (ptr != nullptr)
         {
@@ -86,7 +91,8 @@ public:
             ++m_numErrors;
             return nullptr;
         }
-        if (newSize > m_maxSize)
+        if (newSize > m_maxSize ||
+            newSize - oldSize > m_maxTotalSize - getTotalSize ())
         {
             return nullptr;
         }
@@ -105,6 +111,9 @@ public:
 
     /** Make resizeSegment () fail for larger sizes. */
     void setMaxSize (std::size_t maxSize) { m_maxSize = maxSize; }
+
+    /** Limit the total size of the segments, like a system without memory. */
+    void setMaxTotalSize (std::size_t maxTotalSize) { m_maxTotalSize = maxTotalSize; }
 
     std::size_t getNumGets () const { return m_numGets; }
     std::size_t getNumResizes () const { return m_numResizes; }
@@ -133,6 +142,7 @@ private:
 
     std::map<void*, std::size_t>    m_segments;
     std::size_t                     m_maxSize;
+    std::size_t                     m_maxTotalSize;
     std::size_t                     m_numGets;
     std::size_t                     m_numResizes;
     std::size_t                     m_numErrors;
@@ -779,6 +789,88 @@ testRandom (unsigned int seed, int paddingSize, std::size_t footprintLimit)
     return 0;
 }
 
+/**
+ * Memory can only grow after segments that are not in use are released.  A copy
+ * does not fit even then.
+ *
+ * @param   footprintLimit
+ *          the footprint limit of the context.
+ * @param   canRelease
+ *          false to keep the other segment in use, so that growing fails.
+ */
+template<class Context>
+static int
+testRelease (Context& memCtx, ResizeArena& arena, std::size_t footprintLimit, bool canRelease)
+{
+    arena.setMaxTotalSize (1000 * KB);
+    memCtx.setFootprintLimit (footprintLimit);
+    memCtx.setStoringExactSize (true);
+    // Keep an empty segment in the pool if there is no cache.
+    memCtx.setImmediateReleaseThreshold (footprintLimit != 0 ? 0 : 1);
+
+    char* ptr = static_cast<char*> (memCtx.allocate (600 * KB));
+    ASSERT_NE (nullptr, ptr);
+    fill (ptr, 600 * KB, 5);
+    void* other = memCtx.allocate (300 * KB);
+    ASSERT_NE (nullptr, other);
+    if (canRelease)
+    {
+        memCtx.deallocate (other);
+    }
+    ASSERT_EQ (std::size_t (2), arena.getNumSegments ());
+
+    char* newPtr = static_cast<char*> (memCtx.reallocate (ptr, 900 * KB));
+    ASSERT_EQ (canRelease, newPtr != nullptr);
+    if (!canRelease)
+    {
+        // The memory is unchanged.
+        ASSERT_EQ (std::size_t (0), arena.getNumResizes ());
+        ASSERT_EQ (600 * KB, memCtx.getSize (ptr));
+        ASSERT_EQ (true, isFilled (ptr, 600 * KB, 5));
+        memCtx.deallocate (other);
+        newPtr = ptr;
+    }
+    else
+    {
+        ASSERT_EQ (std::size_t (1), arena.getNumResizes ());
+        ASSERT_EQ (std::size_t (1), arena.getNumSegments ());
+        ASSERT_EQ (900 * KB, memCtx.getSize (newPtr));
+        ASSERT_EQ (true, isFilled (newPtr, 600 * KB, 5));
+    }
+    memCtx.validate ();
+    memCtx.deallocate (newPtr);
+    memCtx.releaseAllToSystem ();
+    ASSERT_EQ (std::size_t (0), arena.getNumSegments ());
+    ASSERT_EQ (std::size_t (0), arena.getNumErrors ());
+    return 0;
+}
+
+static int
+testReleaseBeforeResize ()
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        const bool canRelease = (i & 1) == 0;
+        ResizeArena arena;
+        cookmem::NoActionMemLogger logger;
+        if (i < 2)
+        {
+            // The other segment is in the cache.
+            cookmem::CachedArena<ResizeArena> cachedArena (arena);
+            cookmem::MemContext<cookmem::CachedArena<ResizeArena>, cookmem::NoActionMemLogger> memCtx (cachedArena, logger);
+            ASSERT_EQ (0, testRelease (memCtx, arena, 0, canRelease));
+        }
+        else
+        {
+            // The other segment is in the pool, which releases it if there is a
+            // footprint limit.
+            cookmem::MemContext<ResizeArena, cookmem::NoActionMemLogger> memCtx (arena, logger);
+            ASSERT_EQ (0, testRelease (memCtx, arena, 1300 * KB, canRelease));
+        }
+    }
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -795,6 +887,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testStats ());
         ASSERT_EQ (0, testCachedArena<cookmem::PtrRBTree> ());
         ASSERT_EQ (0, testCachedArena<cookmem::PtrAVLTree> ());
+        ASSERT_EQ (0, testReleaseBeforeResize ());
         ASSERT_EQ (0, testMmap<cookmem::SimpleMemContext<> > (0));
         ASSERT_EQ (0, testMmap<cookmem::SimpleMemContext<> > (8));
         ASSERT_EQ (0, testMmap<cookmem::SimpleMemContext<DerivedArena> > (0));

@@ -252,7 +252,8 @@ allocated.
   is not copied.  With a footprint limit, only the added size must fit.  If the
   arena cannot provide the new size, the memory is copied as below.
 * Otherwise, growing allocates new memory, copies the data and frees the old
-  memory.
+  memory.  If there is no new memory, resizing the segment is tried once more,
+  since the failed allocation can have released empty or cached segments.
 * Memory of 64 KB or more usually fills its segment, so it has no room to grow.
   If memory grows to such a size by less than about 1/8 of the new size and
   needs a new segment, the pool asks the arena for 1/8 more, which stays free
