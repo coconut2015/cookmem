@@ -300,7 +300,8 @@ private:
  *
  * Types that require an alignment larger than ALLOCATION_ALIGNMENT are
  * allocated with the allocateAligned () function of the context.  Other types
- * only need the context to provide allocate ().
+ * only need the context to provide allocate (), and deallocate () for the pointer
+ * type that allocate () returns.
  */
 template<class T,
          class ContextProvider = MemContextProvider<CachedMemContext<> > >
@@ -449,7 +450,11 @@ public:
     void
     deallocate (pointer ptr, size_type)
     {
-        m_provider.get ().deallocate (ptr);
+        // A context with a value type other than void only takes pointers of
+        // that type, and T can be a different type, such as the node of a
+        // list.
+        typedef decltype (m_provider.get ().allocate (size_type ())) ContextPointer;
+        m_provider.get ().deallocate (static_cast<ContextPointer> (static_cast<void*> (ptr)));
     }
 
     /**
