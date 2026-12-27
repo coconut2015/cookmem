@@ -128,6 +128,7 @@ User documentation is Markdown in `doxygen/`, listed in the `INPUT` of
 `behavior.md`, `limitations.md` or `implementation.md` when behavior
 changes.
 
-`skills/cookmem-debugging/` is an agent skill for users of CookMem, who copy
-the directory into their own projects.  Keep it self-contained, and update it
-when behavior that it describes changes.
+`skills/` has agent skills for users of CookMem, who copy the directories into
+their own projects: `cookmem-choosing-arena` for new code and
+`cookmem-debugging`.  Keep each one self-contained, and update them when
+behavior that they describe changes.

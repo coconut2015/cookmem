@@ -89,6 +89,11 @@ Otherwise, the arena keeps cached segments until it is destroyed or its
 context's `releaseAllToSystem ()` releases its segments and then calls the
 arena's `releaseAll ()`.
 
+To limit the memory of a context with `setFootprintLimit ()`, prefer an arena
+without a cache, such as cookmem::MmapArena.  Cached segments do not count
+toward that limit, and a cached segment that is too large can make an
+allocation fail.  See \ref footprint "Restricting Memory Usage".
+
 \include example_CachedArena.cpp
 
 \section create Creating Objects
@@ -159,6 +164,12 @@ amount of memory.
   limit.
 * `getFootprint ()` returns the current footprint, and `getMaxFootprint ()`
   returns the largest footprint so far.
+
+With a footprint limit, prefer cookmem::SimpleMemContext, which does not cache
+segments.  With cookmem::CachedMemContext, which is also the default context
+of cookmem::Allocator, an allocation can fail although a new segment would fit,
+and the cached segments are not counted toward the limit.  If you need the
+cache, limit it with `setMaxCachedSize ()` of the arena.
 
 The footprint includes the overhead of the segments, so slightly less memory
 than the limit is available for allocations.  It also includes segments that
