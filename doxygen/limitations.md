@@ -42,6 +42,22 @@ returned instead.  Unlike `destroy ()`, this does not free the memory if the
 destructor throws, unless your code handles that.  GCC and Clang on Linux and
 macOS do not need RTTI for `destroy ()`.
 
+### Strict Aliasing
+
+The pool keeps its own data in the memory that it manages.  It writes some of
+this data as one type and reads it as another, unrelated type, such as a chunk
+and a tree node.  The strict aliasing rule of C++ does not allow this, and GCC
+and Clang can optimize based on that rule.  No wrong code is known to result from
+it, and the tests pass with both compilers at high optimization levels.
+
+You can turn off these optimizations with `-fno-strict-aliasing`.  Since CookMem
+is header-only, use the option for every source file that includes it.  MSVC does
+not have these optimizations.
+
+The type sanitizer of Clang (`-fsanitize=type`) can report many of these
+accesses.  It can also report memory that was freed and is used again for another
+type, which is not an error.
+
 ### Best-Effort Error Detection
 
 The checks for memory errors are designed to be cheap, so they cannot catch
