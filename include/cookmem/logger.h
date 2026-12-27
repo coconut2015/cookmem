@@ -54,6 +54,10 @@ typedef enum
  *
  * This class here is merely used to define the functions needed to implement
  * a MemLogger.
+ *
+ * Except for logError (), the functions must not throw exceptions.  The memory
+ * pool does not handle exceptions from them, so an exception can leak memory or
+ * damage the pool.
  */
 class MemLogger
 {
