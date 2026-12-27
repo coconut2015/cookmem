@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "config.h"
 #include "rbtree.h"
@@ -65,6 +66,55 @@ public:
      */
     virtual void
     releaseAll () = 0;
+};
+
+/**
+ * Features of an arena beyond the functions of MemArena.  They are bit flags
+ * for ArenaTraits::flags.
+ */
+enum ArenaFlags
+{
+    /** Only the functions of MemArena. */
+    ARENA_DEFAULT = 0,
+    /**
+     * The arena can enlarge a segment without copying it.  It has the function
+     *
+     *     void* resizeSegment (void* ptr, std::size_t oldSize, std::size_t newSize);
+     *
+     * ptr and oldSize are a segment in use and its size, and newSize is larger.
+     * The function returns the address of the segment with the new size, which
+     * can be a different one.  The content is kept, and the old address is no
+     * longer valid if it is different.  If the arena cannot do this, the
+     * function returns nullptr, and the segment is unchanged.  The segment is
+     * later freed with exactly the new size.
+     */
+    ARENA_RESIZE = 1
+};
+
+/**
+ * The features of an arena type.  Without a specialization, an arena only
+ * needs the functions of MemArena.
+ *
+ * The flags are not inherited: a class that is derived from an arena starts
+ * without any, since it may replace functions of its base class.  If it does
+ * not change how segments are obtained and freed, it can use the same flags:
+ *
+ *     template<>
+ *     struct cookmem::ArenaTraits<MyArena> : cookmem::ArenaTraits<cookmem::MmapArena>
+ *     {
+ *     };
+ *
+ * The specialization must come before the first memory context that uses the
+ * arena.
+ *
+ * @tparam  Arena
+ *          the memory arena.
+ */
+template<class Arena>
+struct ArenaTraits
+{
+    /** A combination of ArenaFlags. */
+    static const unsigned int flags = ARENA_DEFAULT;
 };
 
 /**
@@ -353,6 +403,25 @@ public:
     }
 
     /**
+     * Enlarge a segment in use without copying it, if the underlying arena can
+     * (see ARENA_RESIZE).
+     *
+     * @param   ptr
+     *          the segment.
+     * @param   oldSize
+     *          the current size of the segment.
+     * @param   newSize
+     *          the new size of the segment, which must be larger.
+     * @return  the segment, which can have a different address.  nullptr if it
+     *          could not be resized; it is then unchanged.
+     */
+    void*
+    resizeSegment (void* ptr, std::size_t oldSize, std::size_t newSize)
+    {
+        return resizeSegment (m_arena, ptr, oldSize, newSize, CanResize ());
+    }
+
+    /**
      * Return all the cached segments to the underlying arena.  Segments
      * that a memory pool is still using are not affected.
      */
@@ -365,6 +434,33 @@ public:
     }
 
 private:
+    typedef std::integral_constant<bool, (ArenaTraits<Arena>::flags & ARENA_RESIZE) != 0> CanResize;
+
+    void*
+    resizeSegment (Arena&, void*, std::size_t, std::size_t, std::false_type)
+    {
+        return nullptr;
+    }
+
+    // A template, so that an explicit instantiation of the class does not need
+    // resizeSegment () of an arena without it.
+    template<class A>
+    void*
+    resizeSegment (A& arena, void* ptr, std::size_t oldSize, std::size_t newSize, std::true_type)
+    {
+        limitCache (newSize - oldSize);
+        void* seg = arena.resizeSegment (ptr, oldSize, newSize);
+        if (seg != nullptr)
+        {
+            m_usedSize = m_usedSize - oldSize + newSize;
+            if (m_usedSize > m_peakUsedSize)
+            {
+                m_peakUsedSize = m_usedSize;
+            }
+        }
+        return seg;
+    }
+
     /**
      * Return the smallest cached segment to the underlying arena.
      *
@@ -441,6 +537,15 @@ private:
     std::size_t m_maxCachedSize;
 };
 
+/**
+ * CachedArena can resize segments if the underlying arena can.
+ */
+template<class Arena, class TreeType>
+struct ArenaTraits<CachedArena<Arena, TreeType> >
+{
+    /** A combination of ArenaFlags. */
+    static const unsigned int flags = ArenaTraits<Arena>::flags & ARENA_RESIZE;
+};
 
 }   // namespace cookmem
 

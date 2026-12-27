@@ -245,6 +245,11 @@ allocated.
   chunk is taken out of its bin or is the dv, and the unused tail, if it is
   at least a minimum chunk, goes back to a bin.  The chunk after the next one
   is in use, so the tail does not need merging.
+* Memory of at least cookmem::MIN_RESIZE_SEGMENT_SIZE (256 KB) that is at the
+  start of its segment, without other allocations in it, grows by resizing the
+  segment, if the arena can do this (see \ref impl_arena_traits "Arena Features").  The memory can move, but
+  is not copied.  With a footprint limit, only the added size must fit.  If the
+  arena cannot provide the new size, the memory is copied as below.
 * Otherwise, growing allocates new memory, copies the data and frees the old
   memory.
 * Memory of 64 KB or more usually fills its segment, so it has no room to grow.
@@ -264,6 +269,32 @@ fails.
 
 `callocate (num, size)` fails if `num * size` overflows, as `calloc` does in
 dlmalloc.
+
+### Arena Features {#impl_arena_traits}
+
+An arena needs only the functions of cookmem::MemArena.  What else it can do is
+described by cookmem::ArenaTraits, with the bit flags of cookmem::ArenaFlags.
+The pool checks them at compile time, so an arena without a flag does not need
+the function for it.
+
+| Flag           | Meaning                                                    |
+|----------------|------------------------------------------------------------|
+| `ARENA_RESIZE` | `resizeSegment ()` enlarges a segment without copying it.  |
+
+cookmem::MmapArena has this flag on Linux, where it uses `mremap`.
+cookmem::CachedArena has it if the arena below it does.  Windows and other Unix
+systems have no equivalent of `mremap` that works with the memory of
+cookmem::MmapArena.
+
+The default is no flags, and they are set by specializing the template for one
+arena type.  They are not members of the arena, since a derived class would
+inherit those.  If it replaces `getSegment ()` and `freeSegment ()`, for example
+to count the memory, the pool would still resize segments with the function of
+the base class, and the count would be wrong.
+
+The logger sees a resized segment as if the memory was freed, its segment was
+released, a new segment was obtained, and memory was allocated in it.  It is told
+afterwards, when the memory may have moved, so it must not read the old addresses.
 
 ### Walking the Allocations
 
@@ -452,10 +483,10 @@ memory is freed.  dlmalloc has no equivalent.
   and releases the segment when the allocation is freed (see above).
 * **Merging contiguous segments**, which dlmalloc does when new memory is
   adjacent to an existing segment.
-* **`mremap` for large reallocations.**  On Linux, dlmalloc grows or
-  shrinks a directly mapped chunk with `mremap` (`HAVE_MREMAP`).  CookMem
-  grows memory in place only within its chunk or into a free next chunk, and
-  otherwise copies.
+* **Shrinking with `mremap`.**  On Linux, dlmalloc grows or shrinks a directly
+  mapped chunk with `mremap` (`HAVE_MREMAP`).  CookMem uses it only to grow
+  large memory (see Reallocation above).  Shrinking leaves the rest of the
+  segment as free memory.
 * **A configurable alignment.**  dlmalloc's `MALLOC_ALIGNMENT` can be
   raised at compile time.  cookmem::ALLOCATION_ALIGNMENT is fixed at two
   words; use `allocateAligned ()` for larger alignments.

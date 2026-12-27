@@ -193,9 +193,10 @@ enough room:
 * cookmem::FixedArena always provides its whole aligned buffer, so the limit
   must not be smaller than that.
 
-`reallocate ()` that has to move the memory needs the old and the new memory
+`reallocate ()` that has to copy the memory needs the old and the new memory
 at the same time, so a buffer that grows this way can reach about half of the
-limit.
+limit.  On Linux, large memory can usually grow without a copy, up to almost the
+whole limit (see \ref behavior "Detailed Behavior").
 
 \include example_footprintLimit.cpp
 

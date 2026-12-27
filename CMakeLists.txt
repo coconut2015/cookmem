@@ -218,6 +218,13 @@ add_executable(test_cookmem_error_01
 add_test(NAME test_cookmem_error_01
 	COMMAND test_cookmem_error_01)
 
+# .. test_resize_segment
+add_executable(test_resize_segment
+	tests/test_resize_segment.cpp)
+
+add_test(NAME test_resize_segment
+	COMMAND test_resize_segment)
+
 # .. test_fixedarena
 add_executable(test_fixedarena
 	tests/test_fixedarena.cpp)

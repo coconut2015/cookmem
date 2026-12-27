@@ -79,7 +79,8 @@ public:
     logGetSegment (void* segment, std::size_t segmentSize) = 0;
 
     /**
-     * Log the memory segment release.
+     * Log the memory segment release.  The segment can still be read, unless
+     * the arena resized it (see logReallocation ()).
      *
      * @param   segment
      *          the segment released.
@@ -116,6 +117,11 @@ public:
      * without moving it.  A reallocation that moves the memory is logged as
      * an allocation and a deallocation instead.
      *
+     * If the arena resized the segment of the memory (see ARENA_RESIZE), the
+     * deallocation, the release of the old segment, the new segment and the
+     * allocation are logged in this order, even if the address is the same.
+     * The memory may have moved by then, so a logger must not read the old one.
+     *
      * @param   userPtr
      *          the user pointer, which does not change.
      * @param   oldUserSize
@@ -127,7 +133,8 @@ public:
     logReallocation (void* userPtr, std::size_t oldUserSize, std::size_t newUserSize) = 0;
 
     /**
-     * Log the memory deallocation.
+     * Log the memory deallocation.  The memory can still be read, unless the
+     * arena resized its segment (see logReallocation ()).
      *
      * @param   userPtr
      *          the user pointer allocated.

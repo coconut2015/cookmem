@@ -68,7 +68,10 @@ Also check these when there is a limit:
   ```
 
 - `reallocate ()` can need the old and the new block at the same time, so a
-  growing buffer may reach only about half of the limit.
+  growing buffer may reach only about half of the limit.  With the default
+  `MmapArena` on Linux, memory that already has 256 KB or more and a segment of
+  its own can usually grow without a copy.  Then only the size added to the
+  segment must fit.
 
 If the program needs both the cache and a limit, also limit the cache.  The
 total is then about the limits of all contexts that share the arena, plus
@@ -166,6 +169,45 @@ An arena is a class with these functions.  It needs no base class:
 
 Use it as `SimpleMemContext<MyArena>`, or as `CachedMemContext<MyArena>` if
 its segments are expensive to get.  Both need a default constructor.
+
+If the arena can enlarge a segment without copying it, for example with
+`mremap`, `reallocate ()` can use this for memory that already has 256 KB or
+more and a segment of its own.  Add this function, and say so with a flag:
+
+```cpp
+// In MyArena.  Returns the segment, which may move, with its content.  If it
+// cannot be enlarged, returns nullptr and leaves it unchanged.
+void* resizeSegment (void* ptr, std::size_t oldSize, std::size_t newSize);
+
+// At namespace scope, before the first context that uses the arena.
+namespace cookmem
+{
+template<>
+struct ArenaTraits<MyArena>
+{
+    static const unsigned int flags = ARENA_RESIZE;
+};
+}
+```
+
+`freeSegment ()` later gets exactly `newSize`.  Without the flag, memory that
+cannot grow in place is copied, which is always correct.
+
+The flag is **not inherited**.  A class derived from `MmapArena` therefore
+does not use `mremap`.  If it does not replace `getSegment ()` or `freeSegment ()`, let it use
+the flags of `MmapArena`, which also works on systems without `mremap`:
+
+```cpp
+namespace cookmem
+{
+template<>
+struct ArenaTraits<MyMmapArena> : ArenaTraits<MmapArena> { };
+}
+```
+
+If it does replace them, for example to count memory, check that
+`resizeSegment ()` still fits before setting the flag.  A class that counts
+memory must also count the resized segments.
 
 ## Before you finish
 

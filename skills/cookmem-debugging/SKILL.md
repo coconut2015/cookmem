@@ -201,7 +201,7 @@ since it also changes where everything is placed.  It is not a fix.
 | Crash in `deallocate ()` or `allocate ()` | A stale pointer into a released context (above), an overflow that damaged the pool, or a pointer that came from another context, `malloc` or `new`.  Freeing it with the wrong context is not detected. |
 | `std::terminate` while a container is destroyed | A memory error was detected in a destructor.  Set a breakpoint on the throw of `cookmem::Exception`. |
 | Crash when dereferencing a new pointer | `allocate ()` returns `nullptr` when it fails.  Only `create ()` and the STL adapters throw `std::bad_alloc`. |
-| Allocation fails under `setFootprintLimit ()` | Segments are at least 64 KB by default, and `reallocate ()` can need the old and the new block at once.  `CachedArena` can return a cached segment that is over the limit although a new one would fit: use `SimpleMemContext`. |
+| Allocation fails under `setFootprintLimit ()` | Segments are at least 64 KB by default, and `reallocate ()` can need the old and the new block at once, unless the arena can resize the segment (large memory with `MmapArena` on Linux).  `CachedArena` can return a cached segment that is over the limit although a new one would fit: use `SimpleMemContext`. |
 | Files, locks or heap memory leak | `releaseAll ()` and destroying a context do not call destructors. |
 | Memory grows | `forEachAllocation ()` lists what is still allocated.  Call it before the release.  Free segments are kept for a while, so a high `getFootprint ()` alone is not a leak. |
 | Random failures with threads | A context is not thread-safe, not even for freeing.  Contexts that share a `CachedArena` must be on the same thread too. |
