@@ -130,7 +130,8 @@ protected:
      * @param   ptr
      *          the memory to free.
      * @param   bytes
-     *          the size of the memory, which is only passed to the logger.
+     *          the size of the memory, which is not needed.  The logger gets
+     *          the size that getSize () of the context reports.
      * @param   alignment
      *          the alignment of the memory, which is not needed.
      */

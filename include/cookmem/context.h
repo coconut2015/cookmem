@@ -183,7 +183,9 @@ public:
      * @param   ptr
      *          a piece of memory to be freed.
      * @param   size
-     *          mostly ignored.  It is only used by the memory logger.
+     *          not needed.  It is only passed to the logger if ptr is
+     *          nullptr.  Otherwise the logger gets the size that getSize ()
+     *          reports.
      */
     inline void
     deallocate (T* ptr, size_type size = 0) { m_pool.deallocate (ptr, size); }
@@ -454,6 +456,8 @@ public:
 
     /**
      * Set whether or not we should be storing the exact user size in memory.
+     * This applies to later allocations and resizes.  With padding, the exact
+     * size is always stored, and this function does nothing.
      *
      * @param   b
      *          the boolean choice

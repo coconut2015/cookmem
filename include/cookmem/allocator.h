@@ -354,7 +354,8 @@ public:
     }
 
     /**
-     * Constructor.
+     * Constructor.  It needs a provider that can be constructed from a context,
+     * such as MemContextProvider.  TLSContextProvider cannot.
      *
      * @param   context
      *          the memory context to allocate from.  It must outlive every
