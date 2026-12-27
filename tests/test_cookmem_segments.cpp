@@ -295,6 +295,98 @@ testNumTrimPasses ()
     return 0;
 }
 
+/**
+ * A trimming pass visits every segment, so with many segments the passes must
+ * be further apart.  Otherwise a deallocation takes longer the more memory is
+ * in use.
+ */
+static int
+testManySegments ()
+{
+    typedef cookmem::MemContext<BufferArena, cookmem::StatsLogger> Context;
+    const std::size_t interval = cookmem::DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL;
+    const std::size_t count = 4 * interval;
+    const std::size_t numFrees = 10 * count;
+    // The interval that is set, and the number of deallocations expected
+    // between two passes.  Shorter intervals are used as they are.
+    const std::size_t intervals[][2] =
+    {
+        { interval, count },
+        { 2 * interval, count },
+        { 5 * interval, 5 * interval },
+        { interval - 1, interval - 1 },
+        { 1, 1 }
+    };
+    for (const std::size_t (&test)[2] : intervals)
+    {
+        // The passes for { 1, 1 } are slow, which is what the user asked for.
+        const std::size_t frees = (test[1] == 1) ? 100 : numFrees;
+        BufferArena arena (4 * count * (ALLOC_SIZE + 128));
+        cookmem::StatsLogger logger;
+        Context memCtx (arena, logger);
+        std::vector<void*> ptrs (count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            ptrs[i] = memCtx.allocate (ALLOC_SIZE);
+            ASSERT_NE (nullptr, ptrs[i]);
+        }
+        const cookmem::MemStatistics& stats = logger.getStats ();
+        ASSERT_EQ (count, stats.getCurrentSegments ());
+
+        // Pass once, to count all of the segments.
+        memCtx.setTrimEmptySegmentsInterval (1);
+        void* ptr = memCtx.allocate (16);
+        memCtx.deallocate (ptr);
+        ASSERT_EQ (count, stats.getCurrentSegments ());
+
+        memCtx.setTrimEmptySegmentsInterval (test[0]);
+        ASSERT_EQ (test[0], memCtx.getTrimEmptySegmentsInterval ());
+        std::size_t numPasses = stats.getNumTrimEmptySegments ();
+        for (std::size_t i = 0; i < frees; ++i)
+        {
+            // This reuses the memory of one segment.
+            memCtx.deallocate (ptrs[0]);
+            ptrs[0] = memCtx.allocate (ALLOC_SIZE);
+            // The first pass runs after exactly this many.
+            if (i + 1 <= test[1])
+            {
+                ASSERT_EQ (std::size_t (i + 1 == test[1] ? 1 : 0), stats.getNumTrimEmptySegments () - numPasses);
+            }
+        }
+        ASSERT_EQ (frees / test[1], stats.getNumTrimEmptySegments () - numPasses);
+
+        // The segments that become empty are still released.
+        for (std::size_t i = 1; i < count; ++i)
+        {
+            memCtx.deallocate (ptrs[i]);
+        }
+        for (std::size_t i = 0; i < 5 * interval; ++i)
+        {
+            memCtx.deallocate (ptrs[0]);
+            ptrs[0] = memCtx.allocate (ALLOC_SIZE);
+        }
+        ASSERT_EQ (true, stats.getCurrentSegments () <= 2);
+
+        // The segments released by releaseAll () do not count anymore.
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            ASSERT_NE (nullptr, memCtx.allocate (ALLOC_SIZE));
+        }
+        memCtx.setTrimEmptySegmentsInterval (1);
+        memCtx.deallocate (memCtx.allocate (16));
+        ASSERT_EQ (true, stats.getCurrentSegments () >= count);
+        memCtx.releaseAll ();
+        memCtx.setTrimEmptySegmentsInterval (interval);
+        numPasses = stats.getNumTrimEmptySegments ();
+        for (std::size_t i = 0; i < interval; ++i)
+        {
+            memCtx.deallocate (memCtx.allocate (ALLOC_SIZE));
+        }
+        ASSERT_EQ (numPasses + 1, stats.getNumTrimEmptySegments ());
+    }
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -308,6 +400,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testGrowingSizes<cookmem::PtrRBTree> (0, true));
         ASSERT_EQ (0, testGrowingSizes<cookmem::PtrAVLTree> (1, true));
         ASSERT_EQ (0, testNumTrimPasses ());
+        ASSERT_EQ (0, testManySegments ());
     }
     catch (const unittest::UnitTestException& ex)
     {

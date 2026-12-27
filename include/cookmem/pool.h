@@ -603,6 +603,10 @@ private:
      */
     size_type       m_numFrees;
     /**
+     * The number of segments after the last empty-segment trimming pass.
+     */
+    size_type       m_numTrimSegments;
+    /**
      * Freed allocations at least this large release their segment right away
      * if it becomes entirely free.  0 disables this.
      */
@@ -672,6 +676,7 @@ public:
       m_segList (nullptr),
       m_trimEmptySegmentsInterval (DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL),
       m_numFrees (0),
+      m_numTrimSegments (0),
       m_immediateReleaseThreshold (DEFAULT_IMMEDIATE_RELEASE_THRESHOLD),
       m_smallMap (0),
       m_treeMap (0),
@@ -758,6 +763,11 @@ public:
      * least DEFAULT_TRIM_FOOTPRINT and has doubled from its
      * lowest value since the last pass.  The count of deallocations then
      * starts again.
+     *
+     * A pass visits every segment.  If the last pass left more segments than
+     * the interval, the next one waits for as many deallocations as there were
+     * segments, so that deallocations stay fast.  An interval below the default
+     * is always used as it is.
      *
      * @param   interval
      *          the number of deallocations between the passes.  The default
@@ -1178,7 +1188,11 @@ public:
             }
 
             ++m_numFrees;
-            if (m_numFrees >= m_trimEmptySegmentsInterval)
+            // A pass visits all segments.  Like dlmalloc, wait longer if there
+            // are many, unless the user asked for a shorter interval.
+            if (m_numFrees >= m_trimEmptySegmentsInterval &&
+                (m_trimEmptySegmentsInterval < DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL ||
+                 m_numFrees >= m_numTrimSegments))
             {
                 trimEmptySegments ();
             }
@@ -1384,6 +1398,7 @@ public:
         m_treeMap = 0;
         m_footprint = 0;
         m_trimFootprint = 0;
+        m_numTrimSegments = 0;
         m_dv = nullptr;
         m_dvSize = 0;
         memset ((void*)m_largeTrees, 0, sizeof(m_largeTrees));
@@ -1529,6 +1544,7 @@ private:
     trimEmptySegments ()
     {
         m_logger.logTrimEmptySegments ();
+        size_type numSegments = 0;
         MemSegment* seg = m_segList;
         while (seg)
         {
@@ -1545,9 +1561,14 @@ private:
                 // can always use CacheMemArena.
                 releaseSegment (firstChunk);
             }
+            else
+            {
+                ++numSegments;
+            }
             seg = nextSeg;
         }
         m_numFrees = 0;
+        m_numTrimSegments = numSegments;
         m_trimFootprint = m_footprint;
     }
 
