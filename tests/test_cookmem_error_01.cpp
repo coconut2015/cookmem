@@ -435,6 +435,58 @@ struct QueryingLogger : public RecordingLogger
     }
 };
 
+/**
+ * Resizing in place writes the padding again for the new size, so it must
+ * check the old padding first.
+ */
+static int
+testPaddingResizeInPlace ()
+{
+    const std::size_t size = 100;
+    // In the same chunk, into the free memory after it, with and without a
+    // tail that is split off.
+    const std::size_t newSizes[] = { size - 1, size, size + 1, 1, 200, 60000 };
+    for (std::size_t newSize : newSizes)
+    {
+        for (std::size_t offset = 0; offset <= cookmem::MAX_PADDING_SIZE; ++offset)
+        {
+            RecordingLogger logger;
+            cookmem::MmapArena arena;
+            RecordingContext memCtx (arena, logger, cookmem::MAX_PADDING_SIZE);
+            char* ptr = static_cast<char*> (memCtx.allocate (size));
+            ASSERT_NE (nullptr, ptr);
+            memset (ptr, 'x', size);
+
+            // The last round has no overflow, and must not report one.
+            const bool overflow = offset < cookmem::MAX_PADDING_SIZE;
+            if (overflow)
+            {
+                ptr[size + offset] = 'x';
+            }
+            bool thrown = false;
+            try
+            {
+                ASSERT_EQ (true, memCtx.resizeInPlace (ptr, newSize));
+            }
+            catch (const cookmem::Exception& ex)
+            {
+                thrown = true;
+                ASSERT_EQ (cookmem::MEM_ERROR_PADDING, ex.getError ());
+                ASSERT_EQ (true, ptr == logger.ptr);
+                // Nothing was changed.
+                ASSERT_EQ (size, memCtx.getSize (ptr));
+            }
+            ASSERT_EQ (overflow, thrown);
+            if (!overflow)
+            {
+                ASSERT_EQ (newSize, memCtx.getSize (ptr));
+                memCtx.deallocate (ptr);
+            }
+        }
+    }
+    return 0;
+}
+
 /** The queries must not report the same error to the logger again. */
 static int
 testQueryInLogError ()
@@ -481,6 +533,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testInvalidPaddingSize ());
         ASSERT_EQ (0, testLogError ());
         ASSERT_EQ (0, testOverwrittenSize ());
+        ASSERT_EQ (0, testPaddingResizeInPlace ());
         ASSERT_EQ (0, testQueryInLogError ());
     }
     catch (const unittest::UnitTestException& ex)

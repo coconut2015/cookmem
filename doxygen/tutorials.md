@@ -224,7 +224,8 @@ memory segments.
 
 In addition to various assertions, cookmem can add padding bytes (between 1
 and 8) after the end of the user-allocated memory. When a pointer is explicitly
-deallocated, a check determines whether the padding bytes were overwritten.
+deallocated or resized, a check determines whether the padding bytes were
+overwritten.
 
 This feature can reduce allocation and deallocation performance. In some cases,
 it can also increase memory usage. However, it is a valuable debugging tool.

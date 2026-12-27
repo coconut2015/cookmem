@@ -238,8 +238,9 @@ allocated.
 * **Shrinking**, or growing within the same chunk, happens in place.  The
   new size, including the padding, is compared with the actual chunk size.
   If the unused tail is at least a minimum chunk, it is split off, merged
-  with the next chunk if that one is free, and returned to a bin.  The exact
-  size and the padding bytes are written again for the new size.
+  with the next chunk if that one is free, and returned to a bin.  The
+  padding bytes are checked first, since they and the exact size are written
+  again for the new size.
 * **Growing** beyond the chunk happens in place if the next chunk is free
   and the two chunks together are large enough, as in dlmalloc.  The next
   chunk is taken out of its bin or is the dv, and the unused tail, if it is
@@ -452,12 +453,12 @@ is 8) reserves extra bytes after every allocation:
   `setPaddingByte ()`).
 * `deallocate ()` checks that every padding byte is unchanged, and throws
   cookmem::Exception with cookmem::MEM_ERROR_PADDING if one was changed.
-  This also happens when `reallocate ()` moves the memory, since it frees
-  the old memory.
+  `reallocate ()` and `resizeInPlace ()` check them too when they move or
+  resize the memory.
 
 Padding turns on exact sizes, and they cannot be turned off while padding is
 on.  The check only finds writes that land in the padding, and only when the
-memory is freed.  dlmalloc has no equivalent.
+memory is freed or resized.  dlmalloc has no equivalent.
 
 ### Debugging Aids
 

@@ -183,7 +183,7 @@ more memory.  CookMem's checks are cheap enough to keep on in a normal
 build, for each context separately:
 
 * Padding after each allocation detects writes past its end when the
-  allocation is freed.
+  allocation is freed or resized.
 * Freeing an allocation twice throws cookmem::Exception.
 * `forEachAllocation ()` lists the allocations that were never freed, for
   example at the end of each request.
