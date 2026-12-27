@@ -314,6 +314,11 @@ walked, since that changes the chunks while they are walked.
   the same idea as dlmalloc's `release_unused_segments`, which runs on a
   countdown of 4095 frees (`MAX_RELEASE_CHECK_RATE`).  The interval can be changed with
   `setTrimEmptySegmentsInterval ()`.
+* Such a pass visits every segment.  As in dlmalloc, if the last pass left more
+  segments than the interval, the next one waits for as many deallocations as
+  there were segments (dlmalloc also counts those that it released).  Otherwise
+  deallocations would take longer on average the more memory is in use.  An
+  interval below the default is used as it is.
 * The pool also does this before it asks the arena for a new segment, if the
   footprint is at least cookmem::DEFAULT_TRIM_FOOTPRINT (1 MB) and has doubled
   from its lowest value since the last pass.  When the sizes of allocations grow
