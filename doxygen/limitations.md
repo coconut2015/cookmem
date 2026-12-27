@@ -21,10 +21,11 @@ alignment must be a power of 2.  The memory is freed with `deallocate ()`.
 move the memory, the new memory has only the normal alignment.
 
 To find an aligned address, the pool takes a chunk that is larger than the
-request by the alignment, then returns the unused memory before and after
-the result to the pool.  A large alignment therefore needs that much free
-space, and may fail under a footprint limit that a normal allocation of the
-same size would fit in.
+request by the alignment plus the minimum chunk size (32 bytes on 64-bit
+platforms and 16 bytes on 32-bit platforms), then returns the unused memory
+before and after the result to the pool.  A large alignment therefore needs that
+much free space, and may fail under a footprint limit that a normal allocation
+of the same size would fit in.
 
 cookmem::Allocator uses `allocateAligned ()` automatically for types that
 require a larger alignment, such as types declared with `alignas(64)`, and

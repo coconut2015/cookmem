@@ -33,7 +33,7 @@ typedef enum
     MEM_ALLOC_NONE,
     /** Small allocation using small bins */
     MEM_ALLOC_SMALL,
-    /** Large allocation using tree bins */
+    /** Allocation using tree bins, of any size */
     MEM_ALLOC_TREE,
     /** Designated victim allocation */
     MEM_ALLOC_DV,
@@ -392,6 +392,11 @@ private:
  * Use a separate StatsLogger for each memory context.  If contexts share one,
  * allocations freed by releaseAll () or by destroying a context still count
  * as allocated until none of the contexts has any segments.
+ *
+ * To measure a part of a program, copy the statistics before it, and compare
+ * them with those after it.  Do not reset them while a context that uses the
+ * logger has segments.  Freeing memory or releasing segments from before the
+ * reset can make the current numbers wrap around.
  *
  * A subclass that overrides logGetSegment () or logFreeSegment () must pass
  * every call on, since nothing counts as allocated without segments.

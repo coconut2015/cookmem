@@ -144,6 +144,8 @@ allocation that has not been freed, with its pointer and size, and returns
 the number of allocations.  Calling it before a context is destroyed shows
 the memory that was never freed.  With padding, or with
 `setStoringExactSize (true)`, the sizes are the sizes that were requested.
+Call `setStoringExactSize (true)` before the first allocation, since the
+allocations that already exist only change when they are resized.
 
 The visitor function must not allocate, free or resize memory of the context
 that is being walked, since that changes the allocations while they are
@@ -217,6 +219,12 @@ cookmem::StatsLogger counts them as freed.  Use a separate
 cookmem::StatsLogger for each context: if contexts share one, these
 allocations still count as allocated until none of the contexts has any
 memory segments.
+
+To measure a part of a program, copy the statistics before it, and compare them
+with those after it.  The peak numbers are always those since the start.  Do not
+reset the statistics with `getStats () = MemStatistics ()` while a context that
+uses the logger has memory segments: freeing memory or releasing segments from
+before the reset can make the current numbers wrap around to very large ones.
 
 \include example_StatsLogger.cpp
 

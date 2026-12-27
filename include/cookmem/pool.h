@@ -1124,7 +1124,9 @@ public:
      * @param   ptr
      *          a piece of memory to be freed.
      * @param   size
-     *          ignored.
+     *          not needed.  It is only passed to the logger if ptr is
+     *          nullptr.  Otherwise the logger gets the size that
+     *          getUserSize () reports.
      */
     void
     deallocate (T* ptr, size_type size = 0)
@@ -1455,8 +1457,8 @@ public:
 
     /**
      * Set whether or not we should be storing the exact user size in memory.
-     *
-     * It can only be changed if the current padding is false.
+     * This applies to later allocations and resizes.  With padding, the exact
+     * size is always stored, and this function does nothing.
      *
      * @param   b
      *          the boolean choice
