@@ -167,6 +167,10 @@ An arena is a class with these functions.  It needs no base class:
 - `void releaseAll ()` releases segments that the arena keeps but no context
   uses.  Leave it empty if there are none.
 
+`getSegment ()`, `freeSegment ()` and `resizeSegment ()` (below) must not throw,
+since an exception can leak memory or damage the pool.  Catch exceptions inside
+them, for example if `getSegment ()` uses `new` or adds to a container.
+
 Use it as `SimpleMemContext<MyArena>`, or as `CachedMemContext<MyArena>` if
 its segments are expensive to get.  Both need a default constructor.
 

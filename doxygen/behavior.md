@@ -29,6 +29,11 @@ expects, and so does `create ()` of a memory context.
   can record the error first, or throw its own exception; if `logError`
   returns, the pool throws cookmem::Exception itself, since it is not safe
   to go on.
+* The other functions of a custom logger must not throw, and neither must
+  `getSegment ()`, `freeSegment ()` and `resizeSegment ()` of a custom arena.  The
+  pool does not handle exceptions from them, so an exception can leak memory or
+  damage the pool.  For example, if a logger adds each event to a
+  `std::vector`, it must catch the exceptions of doing so.
 * Destructors are `noexcept` by default, so such an error detected while a
   container is being destroyed ends the program with `std::terminate`.
 * Assertions (cookmem::MEM_ERROR_ASSERT) are checked only when `COOKMEM_DEBUG`

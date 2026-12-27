@@ -30,6 +30,11 @@ namespace cookmem
  * An arena is used to retrieve a page of memory.
  *
  * This class here is merely to define the interface needed to implement a MemArena.
+ *
+ * getSegment (), freeSegment () and resizeSegment () (see ARENA_RESIZE) must not
+ * throw exceptions.  The memory pool does not handle exceptions from them, so an
+ * exception can leak memory or damage the pool.  If getSegment () or
+ * resizeSegment () fails, it returns nullptr instead.
  */
 class MemArena
 {
