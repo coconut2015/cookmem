@@ -404,7 +404,9 @@ public:
 
     /**
      * Enlarge a segment in use without copying it, if the underlying arena can
-     * (see ARENA_RESIZE).
+     * (see ARENA_RESIZE).  If that arena fails to do so, the cached segments
+     * are returned to it, smallest first, until it succeeds or the cache is
+     * empty, as in getSegment ().
      *
      * @param   ptr
      *          the segment.
@@ -450,6 +452,12 @@ private:
     {
         limitCache (newSize - oldSize);
         void* seg = arena.resizeSegment (ptr, oldSize, newSize);
+        // The cached segments may take up the memory that is needed.
+        while (seg == nullptr &&
+               releaseSmallest ())
+        {
+            seg = arena.resizeSegment (ptr, oldSize, newSize);
+        }
         if (seg != nullptr)
         {
             m_usedSize = m_usedSize - oldSize + newSize;
