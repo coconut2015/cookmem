@@ -214,11 +214,57 @@ public:
     {
     }
 
+#if defined(__linux__) && defined(MREMAP_MAYMOVE)
+    /**
+     * Enlarge a segment using mremap (), which moves the pages instead of
+     * copying the data.  This is only available on Linux.
+     *
+     * @param   ptr
+     *          the segment.
+     * @param   oldSize
+     *          the current size of the segment.
+     * @param   newSize
+     *          the new size of the segment, which must be larger.
+     * @return  the segment, which can have a different address.  nullptr if it
+     *          could not be resized, or if the arena uses other mmap flags than
+     *          the default ones; the segment is then unchanged.
+     */
+    void*
+    resizeSegment (void* ptr, std::size_t oldSize, std::size_t newSize)
+    {
+        // mremap () does not keep the effect of all flags.  For example, the
+        // new part of a MAP_SHARED segment could not be used, and a MAP_32BIT
+        // segment could move to a higher address.
+        if (m_flag != (MAP_PRIVATE | MAP_ANONYMOUS))
+        {
+            return nullptr;
+        }
+        void* newPtr = mremap (ptr, oldSize, newSize, MREMAP_MAYMOVE);
+        if (newPtr == MAP_FAILED)
+        {
+            return nullptr;
+        }
+        return newPtr;
+    }
+#endif  // __linux__
+
 private:
     std::size_t m_minSize;
     int         m_prot;
     int         m_flag;
 };
+
+#if defined(__linux__) && defined(MREMAP_MAYMOVE)
+/**
+ * MmapArena can resize segments on Linux.
+ */
+template<>
+struct ArenaTraits<MmapArena>
+{
+    /** A combination of ArenaFlags. */
+    static const unsigned int flags = ARENA_RESIZE;
+};
+#endif  // __linux__
 #endif  // _WIN32
 
 }   // namespace cookmem

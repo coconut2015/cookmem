@@ -20,12 +20,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
 
 #ifdef _MSC_VER
 #include <intrin.h>
 #endif /* _MSC_VER */
 
 #include "config.h"
+#include "arena.h"
 #include "exception.h"
 #include "logger.h"
 #include "rbtree.h"
@@ -916,8 +918,9 @@ public:
      * This function reallocate a memory.
      *
      * The memory is resized in place when possible (see resizeInPlace ()).
-     * Otherwise new memory is allocated, the data is copied, and the old
-     * memory is freed.  If large memory grows by a small step and needs a new
+     * Otherwise, the segment of large memory is resized if the arena can do
+     * this (see ARENA_RESIZE).  If not, new memory is allocated, the data is
+     * copied, and the old memory is freed.  If large memory grows by a small step and needs a new
      * segment, the segment has room for more such steps when possible.
      *
      * @param   ptr
@@ -954,7 +957,13 @@ public:
             extraSize = 0;
         }
 
-        T* newPtr = allocateWithRoom (newUserSize, extraSize);
+        T* newPtr = resizeSegment (m_arena, ptr, oldUserSize, newUserSize, extraSize, CanResize ());
+        if (newPtr != nullptr)
+        {
+            return newPtr;
+        }
+
+        newPtr = allocateWithRoom (newUserSize, extraSize);
         if (newPtr)
         {
             memcpy (newPtr, ptr, oldUserSize);
@@ -1109,26 +1118,7 @@ public:
             COOKMEM_ASSERT (chunk->isValidSize ());
             size_type chunkSize = chunk->getChunkSize ();
             size_type checkedSize = checkUserSize (chunk);
-            if (m_padding != 0)
-            {
-                COOKMEM_ASSERT (chunkSize > CHUNK_OVERHEAD);
-                size_type userSize = checkedSize + CHUNK_OVERHEAD;
-                COOKMEM_ASSERT (userSize < chunkSize);
-#if COOKMEM_DEBUG > 0
-                char diff = (char)(chunkSize - userSize);
-                COOKMEM_ASSERT ((diff > 0) && ((userSize + diff) == chunkSize));
-                COOKMEM_ASSERT (*(((char*)chunk) + chunkSize - 1) == diff);
-#endif  // COOKMEM_DEBUG
-
-                char* paddingPtr = ((char*)chunk) + userSize;
-                for (std::uint8_t i = 0; i < m_padding; ++i)
-                {
-                    if (paddingPtr[i] != m_paddingByte)
-                    {
-                        reportError (ptr, MEM_ERROR_PADDING, "padding byte got modified.", __FILE__, __LINE__);
-                    }
-                }
-            }
+            checkPadding (chunk, checkedSize);
             m_logger.logDeallocation (ptr, checkedSize);
             chunk->clearUsed ();
 
@@ -1610,6 +1600,161 @@ private:
         }
         m_logger.logFreeSegment (seg, segSize);
         m_arena.freeSegment (seg, segSize);
+    }
+
+    /** The arena can resize segments. */
+    typedef std::integral_constant<bool, (ArenaTraits<Arena>::flags & ARENA_RESIZE) != 0> CanResize;
+
+    /** The arena cannot resize segments, so memory is always copied. */
+    inline T*
+    resizeSegment (Arena&, T*, size_type, size_type, size_type, std::false_type)
+    {
+        return nullptr;
+    }
+
+    /**
+     * Grow memory that has a segment of its own by resizing the segment, which
+     * does not copy the data.
+     *
+     * This is a template, so that an explicit instantiation of the class does
+     * not need resizeSegment () of an arena without it.
+     *
+     * @param   arena
+     *          the memory arena, m_arena.
+     * @param   ptr
+     *          the current memory pointer.  It could not be resized in place.
+     * @param   oldUserSize
+     *          the current user size from checkUserSize ().
+     * @param   newUserSize
+     *          the new size.
+     * @param   extraSize
+     *          the free space to leave after the memory if possible (see
+     *          arenaAlloc ()).
+     * @return  the new memory pointer.  nullptr if the segment was not resized;
+     *          the memory is then unchanged.
+     */
+    template<class A>
+    T*
+    resizeSegment (A& arena, T* ptr, size_type oldUserSize, size_type newUserSize, size_type extraSize, std::true_type)
+    {
+        MemChunk* chunk = mem2Chunk (ptr);
+        // A chunk that is not in use is reported when the memory is freed
+        // after it was copied.
+        if (oldUserSize < MIN_RESIZE_SEGMENT_SIZE ||
+            !chunk->isUsed () ||
+            chunk->getPrevChunkSize () != 0)
+        {
+            return nullptr;
+        }
+
+        // The chunk must be the only one in use.  Only the fence at the end of
+        // a segment has a size of 0.
+        MemChunk* nextChunk = chunk->getNextChunk (chunk->getChunkSize ());
+        MemChunk* freeChunk = nullptr;
+        if (nextChunk->getChunkSize () != 0)
+        {
+            if (nextChunk->isUsed () ||
+                nextChunk->getNextChunk (nextChunk->getChunkSize ())->getChunkSize () != 0)
+            {
+                return nullptr;
+            }
+            freeChunk = nextChunk;
+        }
+
+        size_type newAllocSize = getMinAllocSize (newUserSize);
+        if (newAllocSize >= MAX_REQUEST)
+        {
+            return nullptr;
+        }
+        size_type newChunkSize = calcChunkSize (newAllocSize);
+        // This cannot overflow below MAX_REQUEST.
+        size_type minSegSize = newChunkSize + SEGMENT_OVERHEAD;
+
+        checkPadding (chunk, oldUserSize);
+
+        MemSegment* seg = reinterpret_cast<MemSegment*> (reinterpret_cast<char*> (chunk) - SEGMENT_HEADER);
+        size_type oldSegSize = seg->getSize ();
+        size_type segSize = minSegSize + extraSize;
+        if (segSize < minSegSize ||
+            !canGrowFootprint (segSize - oldSegSize))
+        {
+            segSize = minSegSize;
+            if (!canGrowFootprint (segSize - oldSegSize))
+            {
+                // Empty segments count toward the footprint.
+                trimEmptySegments ();
+                if (!canGrowFootprint (segSize - oldSegSize))
+                {
+                    return nullptr;
+                }
+            }
+        }
+
+        // The free chunk can move too, so it cannot stay in its bin.
+        if (freeChunk != nullptr)
+        {
+            removeChunk (freeChunk);
+        }
+        void* newPtr = arena.resizeSegment (seg, oldSegSize, segSize);
+        if (newPtr == nullptr &&
+            segSize != minSegSize)
+        {
+            segSize = minSegSize;
+            newPtr = arena.resizeSegment (seg, oldSegSize, segSize);
+        }
+        if (newPtr == nullptr)
+        {
+            if (freeChunk != nullptr)
+            {
+                addChunk (freeChunk);
+            }
+            return nullptr;
+        }
+
+        MemSegment* newSeg = static_cast<MemSegment*> (newPtr);
+        if (newSeg->getPrev () == nullptr)
+        {
+            m_segList = newSeg;
+        }
+        else
+        {
+            newSeg->getPrev ()->setNext (newSeg);
+        }
+        if (newSeg->getNext () != nullptr)
+        {
+            newSeg->getNext ()->setPrev (newSeg);
+        }
+        m_footprint += segSize - oldSegSize;
+        if (m_footprint > m_maxFootprint)
+        {
+            m_maxFootprint = m_footprint;
+        }
+
+        chunk = newSeg->init (segSize);
+        splitChunk (chunk, newChunkSize);
+        setUsed (chunk, newUserSize);
+
+        // In this order, the old segment is never counted together with the
+        // new one, and nothing is allocated in a segment that was freed.
+        m_logger.logDeallocation (ptr, oldUserSize);
+        m_logger.logFreeSegment (seg, oldSegSize);
+        m_logger.logGetSegment (newSeg, segSize);
+        return getUserPointer (chunk, MEM_ALLOC_ARENA);
+    }
+
+    /**
+     * Check if the footprint can grow without exceeding its limit.
+     *
+     * @param   size
+     *          the size to add to the footprint.
+     * @return  true if there is no limit, or if the size fits.
+     */
+    inline bool
+    canGrowFootprint (size_type size) const
+    {
+        return m_footprintLimit == 0 ||
+               (m_footprint < m_footprintLimit &&
+                size <= m_footprintLimit - m_footprint);
     }
 
     static inline BinIndexType
@@ -2404,6 +2549,42 @@ private:
             reportError (chunk2Mem (chunk), MEM_ERROR_PADDING, "padding byte got modified.", __FILE__, __LINE__);
         }
         return chunk->getUserSize ();
+    }
+
+    /**
+     * Check the padding bytes of a chunk that is about to be freed or moved.
+     * Overwritten ones are reported to the logger.
+     *
+     * @param   chunk
+     *          the chunk, which is in use.
+     * @param   checkedSize
+     *          the user size of the chunk from checkUserSize ().
+     */
+    inline void
+    checkPadding (MemChunk* chunk, size_type checkedSize)
+    {
+        if (m_padding == 0)
+        {
+            return;
+        }
+        size_type userSize = checkedSize + CHUNK_OVERHEAD;
+#if COOKMEM_DEBUG > 0
+        size_type chunkSize = chunk->getChunkSize ();
+        COOKMEM_ASSERT (chunkSize > CHUNK_OVERHEAD);
+        COOKMEM_ASSERT (userSize < chunkSize);
+        char diff = (char)(chunkSize - userSize);
+        COOKMEM_ASSERT ((diff > 0) && ((userSize + diff) == chunkSize));
+        COOKMEM_ASSERT (*(((char*)chunk) + chunkSize - 1) == diff);
+#endif  // COOKMEM_DEBUG
+
+        char* paddingPtr = ((char*)chunk) + userSize;
+        for (std::uint8_t i = 0; i < m_padding; ++i)
+        {
+            if (paddingPtr[i] != m_paddingByte)
+            {
+                reportError (chunk2Mem (chunk), MEM_ERROR_PADDING, "padding byte got modified.", __FILE__, __LINE__);
+            }
+        }
     }
 
     /**

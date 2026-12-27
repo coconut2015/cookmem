@@ -50,6 +50,12 @@ const std::size_t DEFAULT_TRIM_FOOTPRINT = 1024 * 1024;
  */
 const std::size_t DEFAULT_IMMEDIATE_RELEASE_THRESHOLD = 256 * 1024;
 /**
+ * The smallest allocation for which reallocate () asks the arena to resize the
+ * segment, if the arena can (see ARENA_RESIZE).  Smaller ones are copied if they
+ * cannot grow in place.
+ */
+const std::size_t MIN_RESIZE_SEGMENT_SIZE = 256 * 1024;
+/**
  * Default minimum memory segment size.
  *
  * It should be noted that this value needs to be a multiple of 16.

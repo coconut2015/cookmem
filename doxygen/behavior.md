@@ -42,9 +42,14 @@ expects, and so does `create ()` of a memory context.
 ### Growing Memory
 
 `reallocate ()` grows memory in place if there is enough free space in or after
-it.  Otherwise it copies the data to new memory.  This differs from glibc on
-Linux, which can move a block that has its own mapping, as large ones usually
-do, with `mremap`, without copying it.
+it.  On Linux, memory of 256 KB or more that is at the start of a segment of its
+own, as large memory usually is, is resized with `mremap`, like in glibc.  It can
+move, but the data is not copied.  This needs cookmem::MmapArena with its default flags,
+directly or in a cookmem::CachedArena.  Otherwise the data is copied to new
+memory.
+
+A class derived from cookmem::MmapArena copies too, unless it specializes
+cookmem::ArenaTraits.
 
 Memory that grows to 64 KB or more by a small step, less than about 1/8 of the
 new size, and needs a new segment gets about 1/8 of its size as free space
