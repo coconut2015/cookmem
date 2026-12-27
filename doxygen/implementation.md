@@ -471,7 +471,8 @@ memory is freed or resized.  dlmalloc has no equivalent.
 * `validate ()` walks every segment from its last chunk to its first through
   the footers, and checks that the sizes add up, that every free chunk is in
   the right bin or is the dv, that free chunks are never adjacent, and that
-  the tree bin map matches the trees.  The checks use `COOKMEM_ASSERT`, so they
+  the tree bin map matches the trees.  Each bin is walked once, so the time
+  depends only on the number of chunks.  The checks use `COOKMEM_ASSERT`, so they
   only run in debug builds (`COOKMEM_DEBUG`).
 * `getPool ().print ()` prints every segment and chunk to stdout.
 * cookmem::StatsLogger counts allocations by how they were satisfied (small

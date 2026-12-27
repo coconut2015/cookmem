@@ -1261,6 +1261,9 @@ public:
             COOKMEM_ASSERT (isTreeMapMarked (binIndex) == !treeAt (binIndex).isEmpty ());
         }
 
+#if COOKMEM_DEBUG > 0
+        FreeChunks  freeChunks;
+#endif
         MemSegment* seg = m_segList;
         MemSegment* prevSeg = nullptr;
         while (seg)
@@ -1291,7 +1294,9 @@ public:
 
                 if (!chunk->isPrevChunkUsed ())
                 {
-                    COOKMEM_ASSERT (isValidChunk (prevChunk));
+#if COOKMEM_DEBUG > 0
+                    freeChunks.add (prevChunk);
+#endif
                     // Free chunks are always coalesced.
                     COOKMEM_ASSERT (chunk->isUsed ());
                 }
@@ -1309,6 +1314,10 @@ public:
             prevSeg = seg;
             seg = seg->getNext ();
         }
+
+#if COOKMEM_DEBUG > 0
+        validateBins (freeChunks);
+#endif
     }
 
 
@@ -2436,29 +2445,88 @@ private:
         }
     }
 
-    inline bool
-    isValidChunk (MemChunk* chunk)
+#if COOKMEM_DEBUG > 0
+    /**
+     * A summary of a set of free chunks, for validate ().  Different sets
+     * practically never have the same number and sum.
+     */
+    struct FreeChunks
     {
-        if (chunk == m_dv)
+        size_type   count;
+        size_type   sum;
+
+        FreeChunks ()
+        : count (0),
+          sum (0)
         {
-            return true;
         }
 
-        if (isSmallChunk (chunk->getChunkSize ()))
+        void
+        add (const void* chunk)
         {
-            BinIndexType I = getSmallBinIndex (chunk->getChunkSize ());
+            // Mix the bits, since the sums of other addresses can be the same.
+            size_type value = reinterpret_cast<size_type> (chunk) / ALIGNMENT;
+            for (int i = 0; i < 3; ++i)
+            {
+                value *= 0x9E3779B1u;
+                value ^= value >> (4 * sizeof (size_type) - 1);
+            }
+            ++count;
+            sum += value;
+        }
+    };
 
-            CircularList<SmallMemChunk>& freeList = getSmallChunkList (I);
-            return freeList.contains ((SmallMemChunk*)chunk);
-        }
-        else
+    /**
+     * Check that the bins and the designated victim have exactly the free chunks
+     * that are in the segments.
+     *
+     * Each bin is walked once.  Searching the bin for each of its chunks would
+     * take very long if there are many chunks of the same size.
+     *
+     * @param   freeChunks
+     *          the free chunks in the segments.
+     */
+    void
+    validateBins (const FreeChunks& freeChunks)
+    {
+        FreeChunks  binChunks;
+        if (m_dv != nullptr)
         {
-            BinIndexType treeBinIndex;
-            cookmem_getLargeBinIndex (chunk->getChunkSize (), treeBinIndex);
-            PtrTreeType& tree = treeAt (treeBinIndex);
-            return tree.contains (chunk);
+            binChunks.add (m_dv);
         }
+
+        BinIndexType    binIndex = 0;
+        auto smallVisitor = [&] (MemChunk* chunk)
+        {
+            // This also ends the walk if the links are a loop.
+            COOKMEM_ASSERT (binChunks.count < freeChunks.count);
+            COOKMEM_ASSERT (!chunk->isUsed () &&
+                            chunk->getChunkSize () == getSmallBinSize (binIndex));
+            binChunks.add (chunk);
+        };
+        for (binIndex = 0; binIndex < NSMALLBINS; ++binIndex)
+        {
+            m_smallLists[binIndex].forEach (smallVisitor);
+        }
+
+        auto treeVisitor = [&] (void* ptr)
+        {
+            MemChunk* chunk = static_cast<MemChunk*> (ptr);
+            COOKMEM_ASSERT (binChunks.count < freeChunks.count);
+            COOKMEM_ASSERT (!chunk->isUsed () &&
+                            !isSmallChunk (chunk->getChunkSize ()) &&
+                            getTreeBinIndex (chunk->getChunkSize ()) == binIndex);
+            binChunks.add (chunk);
+        };
+        for (binIndex = 0; binIndex < NTREEBINS; ++binIndex)
+        {
+            treeAt (binIndex).forEach (treeVisitor);
+        }
+
+        COOKMEM_ASSERT (binChunks.count == freeChunks.count &&
+                        binChunks.sum == freeChunks.sum);
     }
+#endif
 
     /**
      * Try to grow a free chunk in place, so that it absorbs the memory that

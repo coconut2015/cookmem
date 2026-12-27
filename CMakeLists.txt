@@ -152,6 +152,13 @@ add_executable(test_circularlist
 add_test(NAME test_circularlist
 	COMMAND test_circularlist)
 
+# .. test_validate
+add_executable(test_validate
+	tests/test_validate.cpp)
+
+add_test(NAME test_validate
+	COMMAND test_validate)
+
 # .. test_rbtree
 add_executable(test_rbtree
 	tests/test_rbtree.cpp)
