@@ -18,6 +18,9 @@
 #include <chrono>
 #include <cstddef>
 #include <iostream>
+#include <map>
+#include <random>
+#include <set>
 #include <vector>
 
 #include <cookmem.h>
@@ -295,95 +298,203 @@ testNumTrimPasses ()
     return 0;
 }
 
-/**
- * A trimming pass visits every segment, so with many segments the passes must
- * be further apart.  Otherwise a deallocation takes longer the more memory is
- * in use.
- */
+/** The number of deallocations between two passes is always the one set. */
 static int
-testManySegments ()
+testInterval ()
 {
     typedef cookmem::MemContext<BufferArena, cookmem::StatsLogger> Context;
-    const std::size_t interval = cookmem::DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL;
-    const std::size_t count = 4 * interval;
-    const std::size_t numFrees = 10 * count;
-    // The interval that is set, and the number of deallocations expected
-    // between two passes.  Shorter intervals are used as they are.
-    const std::size_t intervals[][2] =
+    const std::size_t defaultInterval = cookmem::DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL;
+    // More segments than the default interval.
+    const std::size_t count = 2 * defaultInterval;
+    BufferArena arena (count * (ALLOC_SIZE + 128));
+    cookmem::StatsLogger logger;
+    Context memCtx (arena, logger);
+    for (std::size_t i = 0; i < count; ++i)
     {
-        { interval, count },
-        { 2 * interval, count },
-        { 5 * interval, 5 * interval },
-        { interval - 1, interval - 1 },
-        { 1, 1 }
-    };
-    for (const std::size_t (&test)[2] : intervals)
+        ASSERT_NE (nullptr, memCtx.allocate (ALLOC_SIZE));
+    }
+    const std::size_t intervals[] = { 1, 7, defaultInterval, 3 * defaultInterval };
+    void* ptr = memCtx.allocate (16);
+    for (std::size_t interval : intervals)
     {
-        // The passes for { 1, 1 } are slow, which is what the user asked for.
-        const std::size_t frees = (test[1] == 1) ? 100 : numFrees;
-        BufferArena arena (4 * count * (ALLOC_SIZE + 128));
-        cookmem::StatsLogger logger;
-        Context memCtx (arena, logger);
-        std::vector<void*> ptrs (count);
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            ptrs[i] = memCtx.allocate (ALLOC_SIZE);
-            ASSERT_NE (nullptr, ptrs[i]);
-        }
-        const cookmem::MemStatistics& stats = logger.getStats ();
-        ASSERT_EQ (count, stats.getCurrentSegments ());
-
-        // Pass once, to count all of the segments.
+        // Start counting from a pass.
         memCtx.setTrimEmptySegmentsInterval (1);
-        void* ptr = memCtx.allocate (16);
         memCtx.deallocate (ptr);
-        ASSERT_EQ (count, stats.getCurrentSegments ());
-
-        memCtx.setTrimEmptySegmentsInterval (test[0]);
-        ASSERT_EQ (test[0], memCtx.getTrimEmptySegmentsInterval ());
-        std::size_t numPasses = stats.getNumTrimEmptySegments ();
-        for (std::size_t i = 0; i < frees; ++i)
+        ptr = memCtx.allocate (16);
+        memCtx.setTrimEmptySegmentsInterval (interval);
+        const std::size_t numPasses = logger.getStats ().getNumTrimEmptySegments ();
+        for (std::size_t i = 1; i <= 2 * interval; ++i)
         {
-            // This reuses the memory of one segment.
-            memCtx.deallocate (ptrs[0]);
-            ptrs[0] = memCtx.allocate (ALLOC_SIZE);
-            // The first pass runs after exactly this many.
-            if (i + 1 <= test[1])
+            memCtx.deallocate (ptr);
+            ptr = memCtx.allocate (16);
+            ASSERT_EQ (i / interval, logger.getStats ().getNumTrimEmptySegments () - numPasses);
+        }
+    }
+    return 0;
+}
+
+/**
+ * Time allocations that fail at the footprint limit.
+ *
+ * @param   numSegments
+ *          the number of segments, which are all in use.
+ * @return  the time in seconds.
+ */
+static double
+timeFail (std::size_t numSegments)
+{
+    BufferArena arena ((numSegments + 1) * (ALLOC_SIZE + 128));
+    cookmem::NoActionMemLogger logger;
+    BufferContext memCtx (arena, logger);
+    for (std::size_t i = 0; i < numSegments; ++i)
+    {
+        ASSERT_NE (nullptr, memCtx.allocate (ALLOC_SIZE));
+    }
+    memCtx.setFootprintLimit (memCtx.getFootprint ());
+    // The first one still visits the new segments.
+    ASSERT_EQ (nullptr, memCtx.allocate (ALLOC_SIZE));
+
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now ();
+    for (int i = 0; i < 2000; ++i)
+    {
+        ASSERT_EQ (nullptr, memCtx.allocate (ALLOC_SIZE));
+    }
+    return std::chrono::duration<double> (std::chrono::steady_clock::now () - start).count ();
+}
+
+/**
+ * A failed allocation looks for empty segments to release.  Visiting all of
+ * the segments each time made it thousands of times slower with many segments.
+ */
+static int
+testFailTime ()
+{
+    double few = timeFail (20);
+    double many = timeFail (20000);
+    // Use the best of a few runs, since other programs can slow down any run.
+    for (int i = 0; i < 4; ++i)
+    {
+        few = (std::min) (few, timeFail (20));
+        many = (std::min) (many, timeFail (20000));
+    }
+    std::cout << "failing with few segments: " << few << " s, with many: " << many << " s" << std::endl;
+    ASSERT_EQ (true, many < few * 20);
+    return 0;
+}
+
+/** An arena that knows its segments. */
+class TrackingArena : public cookmem::MallocArena
+{
+public:
+    TrackingArena ()
+    : cookmem::MallocArena (4096)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        void* ptr = cookmem::MallocArena::getSegment (size);
+        if (ptr != nullptr)
+        {
+            m_segments[static_cast<char*> (ptr)] = size;
+        }
+        return ptr;
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        m_segments.erase (static_cast<char*> (ptr));
+        return cookmem::MallocArena::freeSegment (ptr, size);
+    }
+
+    /** Count the segments without any of the allocations. */
+    std::size_t
+    countEmpty (const std::vector<void*>& ptrs) const
+    {
+        std::set<char*> used;
+        for (void* ptr : ptrs)
+        {
+            used.insert ((--m_segments.upper_bound (static_cast<char*> (ptr)))->first);
+        }
+        return m_segments.size () - used.size ();
+    }
+
+private:
+    std::map<char*, std::size_t> m_segments;
+};
+
+/**
+ * After a trimming pass there are no empty segments, however they became empty.
+ */
+static int
+testNoEmptySegments (unsigned int seed)
+{
+    std::mt19937 random (seed);
+    TrackingArena arena;
+    cookmem::StatsLogger logger;
+    cookmem::MemContext<TrackingArena, cookmem::StatsLogger> memCtx (arena, logger);
+    memCtx.setTrimEmptySegmentsInterval (1 + random () % 100);
+    memCtx.setImmediateReleaseThreshold ((seed & 1) != 0 ? 3000 : 0);
+    memCtx.setFootprintLimit ((seed & 2) != 0 ? 300000 : 0);
+
+    std::vector<void*> ptrs;
+    std::size_t numPasses = 0;
+    std::size_t numFound = 0;
+    for (int i = 0; i < 20000; ++i)
+    {
+        // Grow and shrink in turn, so that segments become empty.
+        const bool grow = random () % 10 < ((i / 1000) % 2 == 0 ? 7u : 3u);
+        const std::size_t size = random () % (random () % 8 == 0 ? 10000 : 1000);
+        bool failed = false;
+        const std::size_t numSegments = logger.getStats ().getCurrentSegments ();
+        if (grow || ptrs.empty ())
+        {
+            void* ptr = memCtx.allocate (size);
+            failed = ptr == nullptr;
+            if (!failed)
             {
-                ASSERT_EQ (std::size_t (i + 1 == test[1] ? 1 : 0), stats.getNumTrimEmptySegments () - numPasses);
+                ptrs.push_back (ptr);
             }
         }
-        ASSERT_EQ (frees / test[1], stats.getNumTrimEmptySegments () - numPasses);
-
-        // The segments that become empty are still released.
-        for (std::size_t i = 1; i < count; ++i)
+        else
         {
-            memCtx.deallocate (ptrs[i]);
+            const std::size_t index = random () % ptrs.size ();
+            if (random () % 4 == 0)
+            {
+                void* ptr = memCtx.reallocate (ptrs[index], size + 1);
+                if (ptr != nullptr)
+                {
+                    ptrs[index] = ptr;
+                }
+            }
+            else
+            {
+                std::swap (ptrs[index], ptrs.back ());
+                memCtx.deallocate (ptrs.back ());
+                ptrs.pop_back ();
+                if (logger.getStats ().getNumTrimEmptySegments () != numPasses)
+                {
+                    ASSERT_EQ (std::size_t (0), arena.countEmpty (ptrs));
+                    numFound += numSegments - logger.getStats ().getCurrentSegments ();
+                }
+            }
         }
-        for (std::size_t i = 0; i < 5 * interval; ++i)
+        if (failed)
         {
-            memCtx.deallocate (ptrs[0]);
-            ptrs[0] = memCtx.allocate (ALLOC_SIZE);
+            ASSERT_EQ (std::size_t (0), arena.countEmpty (ptrs));
         }
-        ASSERT_EQ (true, stats.getCurrentSegments () <= 2);
-
-        // The segments released by releaseAll () do not count anymore.
-        for (std::size_t i = 0; i < count; ++i)
+        numPasses = logger.getStats ().getNumTrimEmptySegments ();
+        if (i % 5000 == 4999)
         {
-            ASSERT_NE (nullptr, memCtx.allocate (ALLOC_SIZE));
+            memCtx.validate ();
+            memCtx.releaseAll ();
+            ptrs.clear ();
         }
-        memCtx.setTrimEmptySegmentsInterval (1);
-        memCtx.deallocate (memCtx.allocate (16));
-        ASSERT_EQ (true, stats.getCurrentSegments () >= count);
-        memCtx.releaseAll ();
-        memCtx.setTrimEmptySegmentsInterval (interval);
-        numPasses = stats.getNumTrimEmptySegments ();
-        for (std::size_t i = 0; i < interval; ++i)
-        {
-            memCtx.deallocate (memCtx.allocate (ALLOC_SIZE));
-        }
-        ASSERT_EQ (numPasses + 1, stats.getNumTrimEmptySegments ());
     }
+    // Make sure that the passes had something to do.
+    ASSERT_EQ (true, numFound > 0);
     return 0;
 }
 
@@ -400,7 +511,12 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testGrowingSizes<cookmem::PtrRBTree> (0, true));
         ASSERT_EQ (0, testGrowingSizes<cookmem::PtrAVLTree> (1, true));
         ASSERT_EQ (0, testNumTrimPasses ());
-        ASSERT_EQ (0, testManySegments ());
+        ASSERT_EQ (0, testInterval ());
+        ASSERT_EQ (0, testFailTime ());
+        for (unsigned int seed = 0; seed < 8; ++seed)
+        {
+            ASSERT_EQ (0, testNoEmptySegments (seed));
+        }
     }
     catch (const unittest::UnitTestException& ex)
     {
