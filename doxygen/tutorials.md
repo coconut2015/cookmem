@@ -44,6 +44,10 @@ cookmem::FixedArena is for this purpose.
 segments of memory on Unix.  cookmem::MmapArena calls `mmap` and `munmap` to obtain and release segments.
 On Windows, it uses `VirtualAlloc` and `VirtualFree` instead.
 
+The constructor also takes the flags for `mmap` or `VirtualAlloc`.  To pass them
+by name on Windows, such as `PAGE_READWRITE`, include `windows.h` in your
+program.  The CookMem headers do not include it for desktop programs.
+
 It should be noted that this arena does not track the memory segments
 since cookmem::MemPool already does the tracking.
 
