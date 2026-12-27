@@ -165,9 +165,10 @@ add_executable(test_avltree
 
 add_test(NAME test_avltree
 	COMMAND test_avltree)
-# Sizes are unsigned, so printGraph () must not print a negative one.
+# Sizes are unsigned, so printGraph () must not print a negative one.  The
+# node names must be quoted, or GraphViz splits those with letters.
 set_tests_properties(test_avltree PROPERTIES
-	FAIL_REGULAR_EXPRESSION "label = -")
+	FAIL_REGULAR_EXPRESSION "label = -;[0-9a-f] (--|\\[|}|\"|[0-9a-f])")
 
 # .. test_cookmem
 add_executable(test_cookmem_01

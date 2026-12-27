@@ -594,17 +594,19 @@ private:
     {
         if (!root)
             return;
-        printf ("%016zx -- {", (std::size_t)root);
+        // The names are quoted, since GraphViz splits an unquoted name that
+        // starts with a digit and contains letters.
+        printf ("\"%016zx\" -- {", (std::size_t)root);
         if (root->left)
         {
-            printf (" %016zx", (std::size_t)root->left);
+            printf (" \"%016zx\"", (std::size_t)root->left);
         }
         if (root->right)
         {
-            printf (" %016zx", (std::size_t)root->right);
+            printf (" \"%016zx\"", (std::size_t)root->right);
         }
         printf (" }\n");
-        printf ("%016zx [ label = %zu ]\n",
+        printf ("\"%016zx\" [ label = %zu ]\n",
                 (std::size_t)root,
                 root->size);
         printNode (root->left);
