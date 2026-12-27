@@ -205,6 +205,7 @@ since it also changes where everything is placed.  It is not a fix.
 | Files, locks or heap memory leak | `releaseAll ()` and destroying a context do not call destructors. |
 | Memory grows | `forEachAllocation ()` lists what is still allocated.  Call it before the release.  Free segments are kept for a while, so a high `getFootprint ()` alone is not a leak. |
 | Random failures with threads | A context is not thread-safe, not even for freeing.  Contexts that share a `CachedArena` must be on the same thread too. |
+| Crash or wrong data only in optimized builds | A stale pointer, an overflow or uninitialized memory first: these often show up only then.  If the checks for them find nothing, compare with `-fno-strict-aliasing` (below). |
 | Errors after a caught `cookmem::Exception` | The context is in a bad state after a memory error.  Do not use it again. |
 
 ## Tools
@@ -219,6 +220,17 @@ since it also changes where everything is placed.  It is not a fix.
   each context its own logger.
 - `setStoringExactSize (true)`, before the first allocation, makes
   `forEachAllocation ()` report the sizes that were requested.
+- The type sanitizer of Clang (`-fsanitize=type`) can give thousands of reports
+  for memory from CookMem.  The pool accesses its own data as different types,
+  and memory that was freed is used again for another type, so a report can also
+  name a type of the program without an error.  A report alone does not prove a
+  bug: check what the memory was used for at that time.  For stale pointers and
+  overflows, build with AddressSanitizer instead, as above.
+- `-fno-strict-aliasing` (GCC, Clang) turns off the optimizations that assume that
+  there are no such accesses.  To compare, rebuild the whole program with it, at
+  the optimization level that shows the bug.  If the bug goes away, that does not
+  prove that CookMem is the cause: the option also changes the code of the
+  program, and can hide a stale pointer or an overflow.
 
 ## Report
 
