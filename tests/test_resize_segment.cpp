@@ -607,11 +607,6 @@ testCachedArena ()
     ASSERT_EQ (300 * KB, cachedArena.getCachedSize ());
     ASSERT_EQ (1100 * KB, arena.getTotalSize ());
 
-    // A failure changes nothing that is in use.
-    arena.setMaxSize (0);
-    ASSERT_EQ (nullptr, cachedArena.resizeSegment (seg, 700 * KB, 750 * KB));
-    arena.setMaxSize (1000 * KB);
-    ASSERT_EQ (1100 * KB, arena.getTotalSize ());
     cachedArena.freeSegment (seg, 700 * KB);
     ASSERT_EQ (1000 * KB, cachedArena.getCachedSize ());
 
@@ -623,6 +618,12 @@ testCachedArena ()
     ASSERT_NE (nullptr, seg);
     ASSERT_EQ (900 * KB, cachedArena.getCachedSize ());
     ASSERT_EQ (1550 * KB, arena.getTotalSize ());
+
+    // A failure changes nothing that is in use, but empties the cache.
+    arena.setMaxSize (0);
+    ASSERT_EQ (nullptr, cachedArena.resizeSegment (seg, 650 * KB, 700 * KB));
+    ASSERT_EQ (std::size_t (0), cachedArena.getCachedSize ());
+    ASSERT_EQ (650 * KB, arena.getTotalSize ());
 
     cachedArena.freeSegment (seg, 650 * KB);
     cachedArena.releaseAll ();
@@ -848,12 +849,20 @@ testRelease (Context& memCtx, ResizeArena& arena, std::size_t footprintLimit, bo
 static int
 testReleaseBeforeResize ()
 {
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         const bool canRelease = (i & 1) == 0;
         ResizeArena arena;
         cookmem::NoActionMemLogger logger;
-        if (i < 2)
+        if (i >= 4)
+        {
+            // The pool releases the other segment to the cache, and the
+            // footprint limit does not allow a copy.
+            cookmem::CachedArena<ResizeArena> cachedArena (arena);
+            cookmem::MemContext<cookmem::CachedArena<ResizeArena>, cookmem::NoActionMemLogger> memCtx (cachedArena, logger);
+            ASSERT_EQ (0, testRelease (memCtx, arena, 1300 * KB, canRelease));
+        }
+        else if (i < 2)
         {
             // The other segment is in the cache.
             cookmem::CachedArena<ResizeArena> cachedArena (arena);
@@ -868,6 +877,58 @@ testReleaseBeforeResize ()
             ASSERT_EQ (0, testRelease (memCtx, arena, 1300 * KB, canRelease));
         }
     }
+    return 0;
+}
+
+/**
+ * CachedArena returns cached segments, smallest first, if the arena has no
+ * memory to resize a segment, and only as many as needed.
+ */
+static int
+testCachedRelease ()
+{
+    ResizeArena arena;
+    cookmem::CachedArena<ResizeArena> cachedArena (arena);
+    std::size_t sizes[] = { 400 * KB, 100 * KB, 200 * KB, 300 * KB };
+    void* segments[4];
+    for (int i = 0; i < 4; ++i)
+    {
+        segments[i] = cachedArena.getSegment (sizes[i]);
+        ASSERT_NE (nullptr, segments[i]);
+    }
+    fill (static_cast<char*> (segments[0]), sizes[0], 7);
+    for (int i = 1; i < 4; ++i)
+    {
+        cachedArena.freeSegment (segments[i], sizes[i]);
+    }
+    ASSERT_EQ (600 * KB, cachedArena.getCachedSize ());
+
+    // There is enough memory, so the cache is kept.
+    arena.setMaxTotalSize (1050 * KB);
+    void* ptr = cachedArena.resizeSegment (segments[0], 400 * KB, 450 * KB);
+    ASSERT_NE (nullptr, ptr);
+    ASSERT_EQ (600 * KB, cachedArena.getCachedSize ());
+
+    // This needs the memory of the smallest cached segment.
+    ptr = cachedArena.resizeSegment (ptr, 450 * KB, 500 * KB);
+    ASSERT_NE (nullptr, ptr);
+    ASSERT_EQ (500 * KB, cachedArena.getCachedSize ());
+
+    // This needs the memory of both others.
+    ptr = cachedArena.resizeSegment (ptr, 500 * KB, 900 * KB);
+    ASSERT_NE (nullptr, ptr);
+    ASSERT_EQ (std::size_t (0), cachedArena.getCachedSize ());
+    ASSERT_EQ (std::size_t (1), arena.getNumSegments ());
+
+    // This does not fit even without a cache.
+    ASSERT_EQ (nullptr, cachedArena.resizeSegment (ptr, 900 * KB, 1100 * KB));
+    ASSERT_EQ (900 * KB, arena.getTotalSize ());
+    ASSERT_EQ (true, isFilled (static_cast<char*> (ptr), 400 * KB, 7));
+
+    ASSERT_EQ (false, cachedArena.freeSegment (ptr, 900 * KB));
+    cachedArena.releaseAll ();
+    ASSERT_EQ (std::size_t (0), arena.getNumSegments ());
+    ASSERT_EQ (std::size_t (0), arena.getNumErrors ());
     return 0;
 }
 
@@ -888,6 +949,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, testCachedArena<cookmem::PtrRBTree> ());
         ASSERT_EQ (0, testCachedArena<cookmem::PtrAVLTree> ());
         ASSERT_EQ (0, testReleaseBeforeResize ());
+        ASSERT_EQ (0, testCachedRelease ());
         ASSERT_EQ (0, testMmap<cookmem::SimpleMemContext<> > (0));
         ASSERT_EQ (0, testMmap<cookmem::SimpleMemContext<> > (8));
         ASSERT_EQ (0, testMmap<cookmem::SimpleMemContext<DerivedArena> > (0));
