@@ -34,8 +34,10 @@ on:
 permissions:
   contents: read
 
+# Every label starts this workflow, and the job then checks which one it is.
+# With the label in the group, other labels do not cancel a comparison.
 concurrency:
-  group: perf-${{ github.ref }}
+  group: perf-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
