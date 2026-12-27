@@ -197,7 +197,7 @@ since it also changes where everything is placed.  It is not a fix.
 | Symptom | Look for |
 |---|---|
 | `MEM_ERROR_DOUBLE_FREE` | A pointer that is freed twice, or a stale pointer into a released context (above).  The exception is thrown where the error is noticed, not where it was made.  Detection is best effort. |
-| `MEM_ERROR_PADDING` | A write past the end of that allocation.  It is checked when the memory is freed, and partly when its size is read. |
+| `MEM_ERROR_PADDING` | A write past the end of that allocation.  It is checked when the memory is freed or resized, and partly when its size is read. |
 | Crash in `deallocate ()` or `allocate ()` | A stale pointer into a released context (above), an overflow that damaged the pool, or a pointer that came from another context, `malloc` or `new`.  Freeing it with the wrong context is not detected. |
 | `std::terminate` while a container is destroyed | A memory error was detected in a destructor.  Set a breakpoint on the throw of `cookmem::Exception`. |
 | Crash when dereferencing a new pointer | `allocate ()` returns `nullptr` when it fails.  Only `create ()` and the STL adapters throw `std::bad_alloc`. |

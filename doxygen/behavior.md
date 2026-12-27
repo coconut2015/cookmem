@@ -21,7 +21,8 @@ expects, and so does `create ()` of a memory context.
 
 * `deallocate` throws cookmem::Exception when it detects a double free
   (cookmem::MEM_ERROR_DOUBLE_FREE) or overwritten padding bytes
-  (cookmem::MEM_ERROR_PADDING).  These checks are done in release builds too.
+  (cookmem::MEM_ERROR_PADDING).  `reallocate` and `resizeInPlace` also check the
+  padding bytes when they resize or move memory.  These checks are done in release builds too.
 * The pool reports these errors, and an invalid padding size when it is
   created, to `logError (ptr, error, message, file, line)` of its logger.
   The loggers of CookMem throw cookmem::Exception there.  A custom logger

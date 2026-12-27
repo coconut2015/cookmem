@@ -150,6 +150,9 @@ public:
      * the end of the memory chunk, or if the memory after the chunk is free and
      * large enough.
      *
+     * If the memory can be resized, overwritten padding bytes are reported as
+     * an error first, as by deallocate ().
+     *
      * @param   ptr
      *          the current memory pointer.
      * @param   size

@@ -983,6 +983,9 @@ public:
      * the end of the memory chunk, or if the memory after the chunk is free and
      * large enough.
      *
+     * If the memory can be resized, overwritten padding bytes are reported as
+     * an error first, as by deallocate ().
+     *
      * @param   ptr
      *          the current memory pointer.
      * @param   newUserSize
@@ -1023,6 +1026,7 @@ public:
 
             // The size before, as logged; read it before setUsed () changes it.
             size_type oldUserSize = checkUserSize (chunk);
+            checkPadding (chunk, oldUserSize);
             size_type mergedSize = chunkSize + nextChunk->getChunkSize ();
             removeChunk (nextChunk);
 
@@ -1048,6 +1052,7 @@ public:
         // Shrink, freeing the unused tail if it is large enough, merged with
         // the next chunk if that one is free.
         size_type oldUserSize = checkUserSize (chunk);
+        checkPadding (chunk, oldUserSize);
         size_type remainSize = chunkSize - newChunkSize;
         if (remainSize >= MIN_CHUNK_SIZE)
         {
@@ -2555,8 +2560,9 @@ private:
     }
 
     /**
-     * Check the padding bytes of a chunk that is about to be freed or moved.
-     * Overwritten ones are reported to the logger.
+     * Check the padding bytes of a chunk that is about to be freed, moved or
+     * resized, before they are lost.  Overwritten ones are reported to the
+     * logger.
      *
      * @param   chunk
      *          the chunk, which is in use.

@@ -49,6 +49,6 @@ everything.
 * Double free detection is best effort.  If the memory has already been
   reused by another allocation, the second free cannot be detected.
 * Padding bytes only detect writes just past the end of an allocation, and
-  only when the allocation is deallocated explicitly.
+  only when the allocation is deallocated or resized explicitly.
 * Passing a pointer that was not allocated by the memory context to
   `deallocate` is not detected and is undefined behavior.
