@@ -556,6 +556,22 @@ public:
     }
 
     /**
+     * Visit all nodes of the tree, in ascending order of their sizes.  Debug
+     * builds also check the order.
+     *
+     * @param   visitor
+     *          a function object that takes a pointer to a node.  It must not
+     *          change the tree.
+     */
+    template<class Visitor>
+    void
+    forEach (Visitor& visitor) const
+    {
+        NodeType* prev = nullptr;
+        visitNodes (m_root, prev, 0, visitor);
+    }
+
+    /**
      * Check if the tree is empty.
      *
      * @return  true if the tree is empty.  false otherwise.
@@ -567,6 +583,40 @@ public:
     }
 
 private:
+
+    /**
+     * Visit the nodes of a subtree.
+     *
+     * @param   root
+     *          the root of the subtree, or nullptr.
+     * @param   prev
+     *          the last tree node visited, or nullptr.
+     * @param   depth
+     *          the depth of the root in the tree.
+     * @param   visitor
+     *          the function object to call.
+     */
+    template<class Visitor>
+    static void
+    visitNodes (NodeType* root, NodeType*& prev, std::size_t depth, Visitor& visitor)
+    {
+        if (root == nullptr)
+        {
+            return;
+        }
+        // A balanced tree cannot be this deep, but one with a loop is.
+        COOKMEM_ASSERT (depth < 16 * sizeof (std::size_t));
+        visitNodes (root->getLeft (), prev, depth + 1, visitor);
+        COOKMEM_ASSERT (prev == nullptr ||
+                        prev->getValue () < root->getValue ());
+        prev = root;
+        for (NodeType* node = root; node != nullptr; node = node->getNext ())
+        {
+            COOKMEM_ASSERT (node->getValue () == root->getValue ());
+            visitor (node);
+        }
+        visitNodes (root->getRight (), prev, depth + 1, visitor);
+    }
 
     void
     updateParent (NodeType* newChildNode, NodeType* oldChildNode)

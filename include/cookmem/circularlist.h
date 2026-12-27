@@ -146,6 +146,32 @@ public:
     }
 
     /**
+     * Visit all nodes of the list.
+     *
+     * @param   visitor
+     *          a function object that takes a Node pointer.  It must not change
+     *          the list.
+     */
+    template<class Visitor>
+    void
+    forEach (Visitor& visitor) const
+    {
+        if (m_head == nullptr)
+        {
+            return;
+        }
+        Node* node = m_head;
+        do
+        {
+            COOKMEM_ASSERT (node->next != nullptr &&
+                            node->next->prev == node);
+            visitor (node);
+            node = node->next;
+        }
+        while (node != m_head);
+    }
+
+    /**
      * Check if the list is empty.
      *
      * @return  true if the list is empty.
