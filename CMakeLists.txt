@@ -365,10 +365,10 @@ add_test(NAME test_version
 	COMMAND test_version)
 
 # -- performance tests -------------------------------------------------------
-# Until I figure out how to replace malloc / free on Windows, these tests
-# can only be done on Linux.  They are skipped in code coverage builds, since
-# they are not part of the coverage report and only take time.
-if (UNIX AND NOT COVERAGE)
+# Until I figure out how to replace malloc / free on Windows and macOS, these
+# tests can only be done on Linux.  They are skipped in code coverage builds,
+# since they are not part of the coverage report and only take time.
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT COVERAGE)
 	add_executable(perf_cookmem_1
 		performances/perf_cookmem_1.cpp)
 	add_test(NAME perf_cookmem_1
@@ -434,7 +434,7 @@ if (UNIX AND NOT COVERAGE)
 	foreach (perf_test RANGE 1 12)
 		target_compile_options (perf_cookmem_${perf_test} PRIVATE -w)
 	endforeach ()
-endif (UNIX AND NOT COVERAGE)
+endif (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT COVERAGE)
 
 # -- examples -------------------------------------------------------
 add_executable(example_FixedArena
