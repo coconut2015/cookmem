@@ -61,6 +61,13 @@ private:
     };
 
     /**
+     * The size of an array that can hold a path from the root to a new node.
+     * A tree of n nodes is less than 1.45 * log2 (n + 2) nodes high, and n is
+     * less than 2 to the number of bits of a pointer.
+     */
+    static const std::size_t MAX_STACK = sizeof (Node*) * 12;
+
+    /**
      * Internal structure for removal.
      *
      * We need a way to track the node being removed and size of the node.
@@ -121,7 +128,7 @@ public:
         }
 
         Node* root;
-        Node* stack[sizeof(Node*) * 8 + 1];
+        Node* stack[MAX_STACK];
         std::int16_t depth;
 
         root = stack[0] = m_root;
@@ -192,7 +199,7 @@ public:
     void*
     remove (std::size_t& size, std::size_t limit = ~static_cast<std::size_t> (0))
     {
-        Node* stack[sizeof(Node*) * 8 + 1];
+        Node* stack[MAX_STACK];
         Node* root = m_root;
         Node* candidate = nullptr;
         std::int16_t depth = 0;
@@ -268,7 +275,7 @@ public:
         // need to balance the tree from root.
 
         Node* root;
-        Node* stack[sizeof(Node*) * 8 + 1];
+        Node* stack[MAX_STACK];
         std::int16_t depth;
 
         std::size_t size = node->size;
@@ -684,7 +691,7 @@ private:
             // the solution is the move the smallest of the right branch
             // here.
             std::int16_t newDepth;
-            Node* newStack[sizeof (Node*) * 8 + 1];
+            Node* newStack[MAX_STACK];
             newStack[0] = right;
             for (newDepth = 0; newStack[newDepth]->left != nullptr; ++newDepth)
             {

@@ -507,6 +507,69 @@ test9 ()
     return 0;
 }
 
+/** Set the fields of a tree node (see PtrAVLTree::Node). */
+static void
+setNode (Node& node, std::size_t size, Node* left, Node* right, int height)
+{
+    node.dummy[1] = size;
+    std::memcpy (&node.dummy[2], &left, sizeof (left));
+    std::memcpy (&node.dummy[3], &right, sizeof (right));
+    node.dummy[4] = 0;
+    node.dummy[5] = 0;
+    // The byte after the padding.
+    reinterpret_cast<unsigned char*> (&node.dummy[5])[1] = static_cast<unsigned char> (height);
+}
+
+/**
+ * A tree can be higher than the number of bits of a pointer.  Such a tree has
+ * millions of nodes, so this only has the nodes on the longest path, and one
+ * node in the place of each subtree next to it, which only needs the height.
+ */
+static int
+test10 ()
+{
+    const int length = static_cast<int> (sizeof (void*)) * 11;
+    Node root;
+    Node leftTree;
+    Node path[sizeof (void*) * 11];
+    Node rightTrees[sizeof (void*) * 11];
+    Node node;
+    std::size_t size;
+
+    cookmem::PtrAVLTree tree;
+    tree.add (&root, 100);
+    setNode (root, 100, &leftTree, &path[0], length + 1);
+    setNode (leftTree, 50, nullptr, nullptr, length);
+    for (int i = 0; i < length; ++i)
+    {
+        const bool isLeaf = i == length - 1;
+        setNode (path[i],
+                 static_cast<std::size_t> (1000 - i),
+                 isLeaf ? nullptr : &path[i + 1],
+                 isLeaf ? nullptr : &rightTrees[i],
+                 length - i);
+        setNode (rightTrees[i], 2000, nullptr, nullptr, length - i - 1);
+    }
+
+    // Add and remove a node at the end of the path.
+    tree.add (&node, 200);
+    ASSERT_EQ (true, tree.contains (&node));
+    tree.remove (&node);
+    ASSERT_EQ (true, tree.contains (&path[length - 1]));
+    tree.add (&node, 200);
+    ASSERT_EQ (&node, tree.remove (size = 101));
+    ASSERT_EQ (200u, size);
+
+    // The last node of the path takes the place of the root.
+    tree.remove (&root);
+    for (int i = 0; i < length; ++i)
+    {
+        ASSERT_EQ (true, tree.contains (&path[i]));
+    }
+    ASSERT_EQ (&path[0], getChild (&path[length - 1], 3));
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -521,6 +584,7 @@ main (int argc, const char* argv[])
         ASSERT_EQ (0, test7 ());
         ASSERT_EQ (0, test8 ());
         ASSERT_EQ (0, test9 ());
+        ASSERT_EQ (0, test10 ());
     }
     catch (const unittest::UnitTestException& ex)
     {
