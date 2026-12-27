@@ -115,10 +115,6 @@ arena, which reduces the footprint.  As a result:
   between trimming passes.  The default suits most programs.  A smaller
   interval keeps the footprint smaller, but releases and obtains segments
   more often.
-* A pass visits every segment.  If the last one left more segments than the
-  interval (4095 are about 256 MB with the default segment size), the next one
-  waits for as many deallocations as there were segments.  An interval below the
-  default is used as it is.
 * cookmem::StatsLogger counts the trimming passes
   (`getNumTrimEmptySegments ()`).
 * A trimming pass also runs before the pool obtains a new segment, if the

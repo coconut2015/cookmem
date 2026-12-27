@@ -591,7 +591,8 @@ private:
     size_type       m_footprintLimit;
 
     /**
-     * SLL of memory segments obtained from arena
+     * DLL of memory segments obtained from arena.  New segments, and those that
+     * become entirely free, are put at the front.
      */
     MemSegment*     m_segList;
     /**
@@ -603,9 +604,10 @@ private:
      */
     size_type       m_numFrees;
     /**
-     * The number of segments after the last empty-segment trimming pass.
+     * The first segment in m_segList that the next empty-segment trimming pass
+     * does not visit.  This one and those after it are not empty.
      */
-    size_type       m_numTrimSegments;
+    MemSegment*     m_trimEnd;
     /**
      * Freed allocations at least this large release their segment right away
      * if it becomes entirely free.  0 disables this.
@@ -676,7 +678,7 @@ public:
       m_segList (nullptr),
       m_trimEmptySegmentsInterval (DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL),
       m_numFrees (0),
-      m_numTrimSegments (0),
+      m_trimEnd (nullptr),
       m_immediateReleaseThreshold (DEFAULT_IMMEDIATE_RELEASE_THRESHOLD),
       m_smallMap (0),
       m_treeMap (0),
@@ -763,11 +765,6 @@ public:
      * least DEFAULT_TRIM_FOOTPRINT and has doubled from its
      * lowest value since the last pass.  The count of deallocations then
      * starts again.
-     *
-     * A pass visits every segment.  If the last pass left more segments than
-     * the interval, the next one waits for as many deallocations as there were
-     * segments, so that deallocations stay fast.  An interval below the default
-     * is always used as it is.
      *
      * @param   interval
      *          the number of deallocations between the passes.  The default
@@ -1184,21 +1181,24 @@ public:
                 addChunk (freeChunk);
             }
 
-            // A large allocation that had a segment of its own is returned
-            // to the arena right away, rather than at the next trimming pass.
-            if (m_immediateReleaseThreshold != 0 &&
-                chunkSize >= m_immediateReleaseThreshold &&
-                isWholeSegment (freeChunk))
+            if (isWholeSegment (freeChunk))
             {
-                releaseSegment (freeChunk);
+                // A large allocation that had a segment of its own is returned
+                // to the arena right away, rather than at the next trimming
+                // pass.
+                if (m_immediateReleaseThreshold != 0 &&
+                    chunkSize >= m_immediateReleaseThreshold)
+                {
+                    releaseSegment (freeChunk);
+                }
+                else
+                {
+                    addTrimCandidate (getSegment (freeChunk));
+                }
             }
 
             ++m_numFrees;
-            // A pass visits all segments.  Like dlmalloc, wait longer if there
-            // are many, unless the user asked for a shorter interval.
-            if (m_numFrees >= m_trimEmptySegmentsInterval &&
-                (m_trimEmptySegmentsInterval < DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL ||
-                 m_numFrees >= m_numTrimSegments))
+            if (m_numFrees >= m_trimEmptySegmentsInterval)
             {
                 trimEmptySegments ();
             }
@@ -1404,7 +1404,7 @@ public:
         m_treeMap = 0;
         m_footprint = 0;
         m_trimFootprint = 0;
-        m_numTrimSegments = 0;
+        m_trimEnd = nullptr;
         m_dv = nullptr;
         m_dvSize = 0;
         memset ((void*)m_largeTrees, 0, sizeof(m_largeTrees));
@@ -1544,16 +1544,19 @@ private:
     /**
      * Release segments that are entirely free.  This is called automatically
      * after every m_trimEmptySegmentsInterval deallocations (see
-     * setTrimEmptySegmentsInterval ()), and by arenaAlloc ().
+     * setTrimEmptySegmentsInterval ()), and before the footprint grows.
+     *
+     * Only the segments that are new or became entirely free since the last pass
+     * are visited, so the cost does not depend on the number of segments.
      */
     void
     trimEmptySegments ()
     {
         m_logger.logTrimEmptySegments ();
-        size_type numSegments = 0;
         MemSegment* seg = m_segList;
-        while (seg)
+        while (seg != m_trimEnd)
         {
+            COOKMEM_ASSERT (seg != nullptr);
             MemSegment* nextSeg = seg->getNext ();
 
             MemChunk*   firstChunk = seg->getFirstChunk ();
@@ -1567,14 +1570,10 @@ private:
                 // can always use CacheMemArena.
                 releaseSegment (firstChunk);
             }
-            else
-            {
-                ++numSegments;
-            }
             seg = nextSeg;
         }
+        m_trimEnd = m_segList;
         m_numFrees = 0;
-        m_numTrimSegments = numSegments;
         m_trimFootprint = m_footprint;
     }
 
@@ -1595,18 +1594,46 @@ private:
     }
 
     /**
-     * Release the segment of a free chunk that spans the entire segment.
+     * Get the segment of its first chunk.
      *
      * @param   chunk
-     *          the free chunk, which is in a bin or is the designated victim.
+     *          the first chunk of a segment.
+     * @return  the segment.
+     */
+    static inline MemSegment*
+    getSegment (MemChunk* chunk)
+    {
+        return reinterpret_cast<MemSegment*> (reinterpret_cast<char*> (chunk) - SEGMENT_HEADER);
+    }
+
+    /**
+     * Put a segment at the front of the list of segments, where the next trimming
+     * pass visits it.
+     *
+     * @param   seg
+     *          a segment that is not in the list.
      */
     void
-    releaseSegment (MemChunk* chunk)
+    linkSegment (MemSegment* seg)
     {
-        MemSegment* seg = reinterpret_cast<MemSegment*> (reinterpret_cast<char*> (chunk) - SEGMENT_HEADER);
-        COOKMEM_ASSERT (seg->getFirstChunk () == chunk &&
-                        chunk->getChunkSize () == seg->getMaxChunkSize ());
+        seg->setPrev (nullptr);
+        seg->setNext (m_segList);
+        if (m_segList != nullptr)
+        {
+            m_segList->setPrev (seg);
+        }
+        m_segList = seg;
+    }
 
+    /**
+     * Remove a segment from the list of segments.
+     *
+     * @param   seg
+     *          a segment in the list.
+     */
+    void
+    unlinkSegment (MemSegment* seg)
+    {
         MemSegment* prevSeg = seg->getPrev ();
         MemSegment* nextSeg = seg->getNext ();
         if (prevSeg == nullptr)
@@ -1622,7 +1649,43 @@ private:
         {
             nextSeg->setPrev (prevSeg);
         }
+        if (m_trimEnd == seg)
+        {
+            m_trimEnd = nextSeg;
+        }
+    }
 
+    /**
+     * Make sure that the next trimming pass visits a segment.
+     *
+     * @param   seg
+     *          a segment that is now entirely free.
+     */
+    void
+    addTrimCandidate (MemSegment* seg)
+    {
+        if (seg != m_segList ||
+            seg == m_trimEnd)
+        {
+            unlinkSegment (seg);
+            linkSegment (seg);
+        }
+    }
+
+    /**
+     * Release the segment of a free chunk that spans the entire segment.
+     *
+     * @param   chunk
+     *          the free chunk, which is in a bin or is the designated victim.
+     */
+    void
+    releaseSegment (MemChunk* chunk)
+    {
+        MemSegment* seg = getSegment (chunk);
+        COOKMEM_ASSERT (seg->getFirstChunk () == chunk &&
+                        chunk->getChunkSize () == seg->getMaxChunkSize ());
+
+        unlinkSegment (seg);
         removeChunk (chunk);
 
         size_type segSize = seg->getSize ();
@@ -1707,7 +1770,7 @@ private:
 
         checkPadding (chunk, oldUserSize);
 
-        MemSegment* seg = reinterpret_cast<MemSegment*> (reinterpret_cast<char*> (chunk) - SEGMENT_HEADER);
+        MemSegment* seg = getSegment (chunk);
         size_type oldSegSize = seg->getSize ();
         size_type segSize = minSegSize + extraSize;
         if (segSize < minSegSize ||
@@ -1730,6 +1793,7 @@ private:
         {
             removeChunk (freeChunk);
         }
+        const bool isTrimEnd = seg == m_trimEnd;
         void* newPtr = arena.resizeSegment (seg, oldSegSize, segSize);
         if (newPtr == nullptr &&
             segSize != minSegSize)
@@ -1758,6 +1822,10 @@ private:
         if (newSeg->getNext () != nullptr)
         {
             newSeg->getNext ()->setPrev (newSeg);
+        }
+        if (isTrimEnd)
+        {
+            m_trimEnd = newSeg;
         }
         m_footprint += segSize - oldSegSize;
         if (m_footprint > m_maxFootprint)
@@ -2257,13 +2325,7 @@ private:
 
             MemChunk* chunk = seg->init (segSize);
 
-            seg->setPrev (nullptr);
-            seg->setNext (m_segList);
-            if (m_segList != nullptr)
-            {
-                m_segList->setPrev (seg);
-            }
-            m_segList = seg;
+            linkSegment (seg);
 
             return splitChunk (chunk, chunkSize);
         }

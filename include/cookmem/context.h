@@ -392,11 +392,6 @@ public:
      * lowest value since the last pass.  The count of deallocations then
      * starts again.
      *
-     * A pass visits every segment.  If the last pass left more segments than
-     * the interval, the next one waits for as many deallocations as there were
-     * segments, so that deallocations stay fast.  An interval below the default
-     * is always used as it is.
-     *
      * @param   interval
      *          the number of deallocations between the passes.  The default
      *          is DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL.  1 (or 0) releases
