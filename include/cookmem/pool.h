@@ -923,7 +923,9 @@ public:
      * The memory is resized in place when possible (see resizeInPlace ()).
      * Otherwise, the segment of large memory is resized if the arena can do
      * this (see ARENA_RESIZE).  If not, new memory is allocated, the data is
-     * copied, and the old memory is freed.  If large memory grows by a small step and needs a new
+     * copied, and the old memory is freed.  If there is no new memory, resizing
+     * the segment is tried once more, since empty or cached segments may have
+     * been released.  If large memory grows by a small step and needs a new
      * segment, the segment has room for more such steps when possible.
      *
      * @param   ptr
@@ -967,11 +969,15 @@ public:
         }
 
         newPtr = allocateWithRoom (newUserSize, extraSize);
-        if (newPtr)
+        if (newPtr == nullptr)
         {
-            memcpy (newPtr, ptr, oldUserSize);
-            deallocate (ptr);
+            // Before it failed, the allocation can have released empty or
+            // cached segments.  Growing the segment needs less memory than a
+            // copy, so it may be possible now.
+            return resizeSegment (m_arena, ptr, oldUserSize, newUserSize, extraSize, CanResize ());
         }
+        memcpy (newPtr, ptr, oldUserSize);
+        deallocate (ptr);
         return newPtr;
     }
 

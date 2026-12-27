@@ -121,6 +121,8 @@ public:
      * deallocation, the release of the old segment, the new segment and the
      * allocation are logged in this order, even if the address is the same.
      * The memory may have moved by then, so a logger must not read the old one.
+     * A failed allocation can be logged before them, if there was no memory for
+     * a copy but the segment could then be resized.
      *
      * @param   userPtr
      *          the user pointer, which does not change.
