@@ -85,10 +85,11 @@ faster for large blocks that come straight from the arena (perf_cookmem_10) and
 for interleaved `realloc` growth (perf_cookmem_9), and about twice as fast for
 many blocks of the same size that merge when they are freed (perf_cookmem_7).
 Filling a large vector with strings and reusing freed chunks take about 20% to
-40% less time (perf_cookmem_1, 2 and 4).  Most of the others are about the same.  dlmalloc is faster for a sliding window of blocks of mixed
-sizes (perf_cookmem_11).  Neither dlmalloc nor CookMem uses locks.
-CookMem was tested with both of its large chunk bins: the red-black tree
-(RB-tree), which is the default, and the AVL tree.
+40% less time (perf_cookmem_1, 2 and 4).  Most of the others are about the same.
+dlmalloc is faster for a sliding window of blocks of mixed sizes
+(perf_cookmem_11).  Neither dlmalloc nor CookMem uses locks.  CookMem was tested
+with both of its large chunk bins: the red-black tree (RB-tree), which is the
+default, and the AVL tree.
 
 An [interactive chart](https://coconut2015.github.io/cookmem/performance.html) of these results is
 available with the documentation.
