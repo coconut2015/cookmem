@@ -26,10 +26,12 @@ main (int argc, const char* argv[])
     // memory context that use it.
     char buffer[64000];
     // FixedArena manages this caller-provided buffer; it does not allocate
-    // or own the buffer itself. CookMem requires 16-byte alignment, so if the
-    // buffer start is not aligned, FixedArena advances it to the next
-    // 16-byte boundary and reduces the usable size to account for the skipped
-    // prefix. It also rounds the remaining size down to a multiple of 16.
+    // or own the buffer itself. CookMem requires an alignment of
+    // ALLOCATION_ALIGNMENT, which is 16 bytes on 64-bit platforms and 8 bytes
+    // on 32-bit platforms. If the buffer start is not aligned, FixedArena
+    // advances it to the next aligned address and reduces the usable size to
+    // account for the skipped prefix. It also rounds the remaining size down
+    // to a multiple of the alignment.
     // Because the arena has a fixed capacity, allocations can fail when its
     // available storage is exhausted.
     cookmem::FixedArena arena (buffer, sizeof(buffer));

@@ -32,9 +32,8 @@ the project.
 
 \section FixedArena FixedArena
 
-Often, we want allocations to be done within a large chunk of memory, such as a
-stack-based or pre-allocated memory buffer.
-cookmem::FixedArena is for this purpose.
+cookmem::FixedArena makes all allocations within one memory buffer that you
+provide, such as an array on the stack or memory that was allocated before.
 
 \include example_FixedArena.cpp
 
@@ -60,9 +59,9 @@ cookmem::CachedArena caches released memory segments in a
 later requests.  This is useful when it is expensive to request and
 release memory segments.
 
-Note that the memory pool does not release a segment to the arena as soon as
-the segment becomes free.  It keeps free segments for later allocations, and
-releases them periodically, after a number of deallocations.
+Note that the memory pool usually does not release a segment to the arena as soon
+as the segment becomes free.  It keeps free segments for later allocations, and
+releases them from time to time (see \ref behavior "Detailed Behavior").
 
 When no cached segment is large enough for a request, the arena returns the
 smallest cached segments to the underlying arena as needed.  The segments in use
@@ -118,26 +117,27 @@ all at once without calling their destructors.
 
 \section copying Copying Data Between Memory Pools
 
-cookmem can determine whether a memory pointer is in the address space of a
+CookMem can determine whether a memory pointer is in the address space of a
 memory pool. The check iterates through all memory segments owned by the pool.
 
-This ability is quite useful to copy needed data out from the memory
-pool that is about to be destroyed.
+This is useful for copying data that is still needed out of a memory pool that is
+about to be destroyed.
 
 \include example_child.cpp
 
 \section querying Querying Pointer Information
 
-cookmem can report the allocated size of a pointer. By default, cookmem does
+CookMem can report the allocated size of a pointer. By default, CookMem does
 not keep track of the exact allocated size, and reports the usable size. It can
 be larger than the requested size, because of the alignment, the minimum chunk
-size, or a rest of the memory chunk that was too small to split off. However, an
-option can be enabled to save the exact size. This option does not use extra memory, but it does
-require additional bookkeeping time.
+size, or a remainder of the memory chunk that was too small to split off.
+However, an option can be enabled to save the exact size. This option does not
+use extra memory, but it does require additional bookkeeping time.
 
-Additionally, cookmem can determine whether a pointer is valid.
-
-See the following example.
+`contains (ptr, true)` checks whether a pointer returned by the context is still
+allocated: whether it is in a segment of the context, and its memory is marked as
+used. It cannot tell whether the memory was freed and then reused for another
+allocation.
 
 \include example_getSize.cpp
 
@@ -234,7 +234,7 @@ before the reset can make the current numbers wrap around to very large ones.
 
 \section boundcheck Memory Corruption Detection
 
-In addition to various assertions, cookmem can add padding bytes (between 1
+In addition to various assertions, CookMem can add padding bytes (between 1
 and 8) after the end of the user-allocated memory. When a pointer is explicitly
 deallocated or resized, a check determines whether the padding bytes were
 overwritten.
@@ -242,8 +242,8 @@ overwritten.
 This feature can reduce allocation and deallocation performance. In some cases,
 it can also increase memory usage. However, it is a valuable debugging tool.
 
-Note that once an exception is thrown, the memory context is in a bad state, so
-it is not a good idea to reuse it.
+Once such an error is reported, the memory context is in a bad state. Do not use
+it again.
 
 \include example_boundcheck.cpp
 
@@ -304,22 +304,27 @@ the persistent thread-local context.
 thread-local context whether or not a scope is active. The provider instance's
 `get()` still returns the context to which that instance was bound.
 
-The function-scope example uses TLSContextScope to release the context as soon
-as its containers are destroyed. It demonstrates both options: passing `true`
-makes its pool share the thread-local context's arena; with CachedMemContext,
-freed segments can be reused by either context. Passing `false` gives the scope
-its own arena. The thread-local example omits the scope, so the provider uses
-its per-thread context and releases it when the thread exits. In all cases,
-containers must be destroyed before their context ends and remain on the
-thread where their allocator was created. Neither approach requires passing
-allocator instances to containers.
+The example below shows three ways to use the provider:
+
+* `runWithThreadLocalContext ()` has no scope, so the provider uses the context
+  of the thread, which is destroyed when the thread exits.
+* `runWithSharedArena ()` passes `true` to TLSContextScope. The context of the
+  scope then shares the arena of the thread-local context. With
+  CachedMemContext, segments that one of them releases can be reused by the
+  other.
+* `runWithSeparateArena ()` passes `false`, which gives the scope its own arena.
+
+The context of a scope is destroyed when the scope ends, which is right after the
+containers in these functions. In all cases, containers must be destroyed before
+their context ends and remain on the thread where their allocator was created. No
+allocator instances need to be passed to the containers.
 
 To release a thread's memory before the thread exits, destroy its containers
 and call `releaseAll ()` or `releaseAllToSystem ()` on the thread-local
 context, which `getThreadContext ()` returns.  `releaseAll ()` keeps the
 segments in the cached arena, ready for later allocations on the thread.
 `releaseAllToSystem ()` also empties the cache, so the memory goes back to
-the system.  The worker thread in the example uses `releaseAllToSystem ()`,
+the system.  `runWorkerThread ()` in the example uses `releaseAllToSystem ()`,
 which matters when a thread could end without running thread-local
 destructors.  Either way, every pointer allocated from the context becomes
 invalid, including those of containers that still use it.

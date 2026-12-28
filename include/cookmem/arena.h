@@ -27,7 +27,7 @@ namespace cookmem
 {
 
 /**
- * An arena is used to retrieve a page of memory.
+ * An arena is used to obtain memory segments.
  *
  * This class here is merely to define the interface needed to implement a MemArena.
  *
@@ -45,9 +45,9 @@ public:
      * Allocate an arena segment.
      *
      * @param [in,out]  size
-     *          the size of the page.  This value is updated upon successful
+     *          the size of the segment.  This value is updated upon successful
      *          request to indicate the actual size obtained.
-     * @return  the allocated pointer.  nullptr is allocation failed.
+     * @return  the allocated pointer.  nullptr if allocation failed.
      */
     virtual void*
     getSegment (std::size_t& size) = 0;
@@ -169,7 +169,7 @@ public:
      * Allocate an arena segment.
      *
      * @param [in,out]  size
-     *          the size of the page.  This value is updated upon successful
+     *          the size of the segment.  This value is updated upon successful
      *          request to indicate the actual size obtained.
      * @return  the allocated pointer.  nullptr if allocation failed.
      */
@@ -337,9 +337,9 @@ public:
      * to it, smallest first, until it can.
      *
      * @param [in,out]  size
-     *          the size of the page.  This value is updated upon successful
+     *          the size of the segment.  This value is updated upon successful
      *          request to indicate the actual size obtained.
-     * @return  the allocated pointer.  nullptr is allocation failed.
+     * @return  the allocated pointer.  nullptr if allocation failed.
      */
     void*
     getSegment (std::size_t& size)

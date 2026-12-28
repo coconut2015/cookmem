@@ -189,9 +189,10 @@ private:
      * Basic memory chunk header.
      *
      * m_size is the chunk size, with BIT_USED set if the chunk is in use and
-     * BIT_NOTEXACTSIZE set if the exact user size is stored in the last byte
-     * of the chunk.  m_prevFootSize is the size of the previous chunk, with
-     * BIT_USED set if that chunk is in use.
+     * BIT_NOTEXACTSIZE set if the last byte of the chunk holds the number of
+     * bytes after the user data, which gives the exact user size.
+     * m_prevFootSize is the size of the previous chunk, with BIT_USED set if
+     * that chunk is in use.
      */
     class MemChunk
     {
@@ -925,7 +926,7 @@ public:
     }
 
     /**
-     * This function reallocate a memory.
+     * Change the size of allocated memory.
      *
      * The memory is resized in place when possible (see resizeInPlace ()).
      * Otherwise, the segment of large memory is resized if the arena can do
@@ -1331,7 +1332,7 @@ public:
      *
      * Otherwise, the result is the usable size.  It can be larger than the
      * requested size, because of the alignment, the minimum chunk size, or a
-     * rest of the memory chunk that was too small to split off.
+     * remainder of the memory chunk that was too small to split off.
      *
      * @param   ptr
      *          A pointer.

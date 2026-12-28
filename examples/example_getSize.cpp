@@ -24,7 +24,7 @@ main (int argc, const char* argv[])
 
     void* ptr1 = memCtx.allocate (10);
 
-    // Expect output 16 because the alignment is 16
+    // Expect output 16 because the size is rounded up
     std::cout << "Allocated size for ptr1: " << memCtx.getSize (ptr1) << std::endl;
 
     // Turning on storing the exact user size.

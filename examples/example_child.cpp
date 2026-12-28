@@ -66,9 +66,9 @@ main (int argc, const char* argv[])
         // released to the cachedArena, which can then be re-used by the
         // parent ctx.
         //
-        // This approach is very efficient if when you need to deal with
+        // This approach is very efficient when you need to deal with
         // lots of temporary small allocations that need to be deallocated
-        // at end of the task.
+        // at the end of the task.
         //
         // At the same time, you can avoid having potentially large memory
         // segments being allocated / deallocated frequently.
