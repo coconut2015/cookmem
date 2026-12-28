@@ -4,8 +4,9 @@ CookMem
 [![Build Status](https://circleci.com/gh/coconut2015/cookmem.svg?style=shield)](https://app.circleci.com/pipelines/github/coconut2015/cookmem)[![codecov](https://codecov.io/gh/coconut2015/cookmem/branch/master/graph/badge.svg)](https://codecov.io/gh/coconut2015/cookmem)[![Apache License, Version 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](http://www.apache.org/licenses/LICENSE-2.0)
 
 CookMem is a general-purpose [memory context](https://en.wikipedia.org/wiki/Region-based_memory_management)
-and allocator written in C++11. It can be cleaned up quickly by freeing
-segments rather than freeing allocations individually.
+and allocator written in C++11.  A memory context can free everything at
+once by releasing whole memory segments, instead of freeing each allocation
+individually.
 
 CookMem is not intended as a drop-in replacement for `malloc` / `free`, unlike
 [nedmalloc](https://www.nedprod.com/programs/portable/nedmalloc/),
@@ -14,16 +15,17 @@ CookMem is not intended as a drop-in replacement for `malloc` / `free`, unlike
 allocator of a whole multithreaded program.  CookMem targets single-threaded
 use: code allocates from a memory context explicitly, and each context is
 used by one thread at a time, for example one context for each thread of an
-MPP process.  This avoids synchronization for most allocations and
-deallocations.  See "Who CookMem Is For" below.
+MPP process.  CookMem itself therefore needs no locks; only getting
+memory from the system or returning it may synchronize.  See "Who CookMem Is
+For" below.
 
-CookMem separates the logic for obtaining large memory segments, allowing
-users to easily create a version of the memory context for their specific needs.
+CookMem separates the logic for obtaining large memory segments from the
+allocation algorithm, so users can easily create a memory context for their
+specific needs.
 
 The algorithms and some code used here are based on [dlmalloc](http://gee.cs.oswego.edu/dl/html/malloc.html).
-I took the time to understand dlmalloc and rewrite its logic in C++. Some key
-calculations remain the same as in dlmalloc because there is no need to
-reinvent the wheel.
+CookMem rewrites the logic of dlmalloc in C++ and keeps some of its key
+calculations, because there is no need to reinvent the wheel.
 
 Quick Start
 -----------
@@ -69,8 +71,8 @@ Requirements
 * A C++11 compiler.  CookMem is tested with GCC and Clang on Linux (x64,
   i386 and arm64), and with Visual Studio 2022 (MSVC and clang-cl) on
   Windows (x64 and Win32).  With C++17, `cookmem::MemResource` also provides
-  a `std::pmr::memory_resource` for the `std::pmr` containers.  Building the
-  tests and examples needs C++17 with `<memory_resource>` for that part.
+  a `std::pmr::memory_resource` for the `std::pmr` containers.  Building its
+  test and example needs C++17 with `<memory_resource>`.
 * [CMake](https://cmake.org/) 3.14 or later, to use the `cookmem::cookmem`
   target or to build the tests, examples and documentation.  CMake is not
   needed to use the headers directly.  See
@@ -80,15 +82,20 @@ Requirements
 Performance
 -----------
 
-CookMem is faster than dlmalloc in most of the tests below: about 4 times
-faster for large blocks that come straight from the arena (perf_cookmem_10) and
-for interleaved `realloc` growth (perf_cookmem_9), and about twice as fast for
-many blocks of the same size that merge when they are freed (perf_cookmem_7).
-Filling a large vector with strings and reusing freed chunks take about 20% to
-40% less time (perf_cookmem_1, 2 and 4).  Most of the others are about the same.
-dlmalloc is faster for a sliding window of blocks of mixed sizes
-(perf_cookmem_11).  Neither dlmalloc nor CookMem uses locks.  CookMem was tested
-with both of its large chunk bins: the red-black tree (RB-tree), which is the
+Compared with dlmalloc in the tests below, CookMem is:
+
+* About 4 times as fast for large blocks that come straight from the arena
+  (perf_cookmem_10) and for interleaved `realloc` growth (perf_cookmem_9).
+* About twice as fast for many blocks of the same size that merge when they are
+  freed (perf_cookmem_7).
+* Faster in the tests that fill a large vector with strings or reuse freed
+  chunks, which take about 20% to 40% less time (perf_cookmem_1, 2 and 4).
+* Slower for a sliding window of blocks of mixed sizes, which takes about 35%
+  to 40% more time (perf_cookmem_11).
+* About the same in the other tests.
+
+Neither dlmalloc nor CookMem uses locks.  CookMem was tested with both types of
+tree for its large chunk bins: the red-black tree (RB-tree), which is the
 default, and the AVL tree.
 
 An [interactive chart](https://coconut2015.github.io/cookmem/performance.html) of these results is
@@ -142,11 +149,11 @@ structure is allocated from a memory context and released all at once, with
   meshes, document layout trees, and game scenes that are loaded and
   unloaded as a unit.
 
-Releasing everything at once frees the memory without calling destructors,
-so C++ [RAII](https://en.wikipedia.org/wiki/Resource_acquisition_is_initialization)
-does not happen: it suits objects that own nothing but memory
-from the same context, and objects that hold files, locks or memory from the
-global heap must be destroyed first.
+Releasing everything at once does not call destructors, so there is no C++
+[RAII](https://en.wikipedia.org/wiki/Resource_acquisition_is_initialization)
+cleanup.  Release objects this way only if they own nothing but memory from the
+same context.  Destroy objects that hold files, locks or memory from the global
+heap first.
 
 Unlike simple arena (bump) allocators, a memory context can also free
 individual objects and reuse their memory, so long-lived structures that
@@ -157,14 +164,15 @@ Single-Threaded Performance
 ---------------------------
 
 Unless an algorithm is parallel, it runs in one thread.  So does most of
-the work in a multithreaded program: a worker handles one request, one
-partition or one core at a time.  A memory context that is used by one
-thread needs no synchronization.  It also keeps related allocations close
+the work in a multithreaded program: a worker usually handles one request or
+one partition at a time.  A memory context that is used by one thread needs no
+synchronization.  It also keeps related allocations close
 together in memory, frees them in bulk, and grows an allocation in place
 when the memory after it is free.
 
 * Thread-per-core servers and MPP database executors, with a context for
-  each worker thread.
+  each worker thread.  See
+  [Thread-local and Scoped Context STL Allocators](https://coconut2015.github.io/cookmem/tutorials.html#tlsSTLAlloc).
 * Batch jobs, simulations and game loops that release a context after each
   batch or frame.
 * Latency-sensitive code, such as audio processing or order books, where a
@@ -172,8 +180,7 @@ when the memory after it is free.
 
 Modern system allocators also avoid locks with per-thread caches, so measure
 with your own workload; the performance results above compare CookMem
-with dlmalloc.  See
-[Thread-local and Scoped Context STL Allocators](https://coconut2015.github.io/cookmem/tutorials.html#tlsSTLAlloc).
+with dlmalloc.
 
 Debugging Where Valgrind Is Impractical
 ---------------------------------------
@@ -187,7 +194,9 @@ build, for each context separately:
 
 * Padding after each allocation detects writes past its end when the
   allocation is freed or resized.
-* Freeing an allocation twice throws cookmem::Exception.
+* Freeing an allocation twice throws cookmem::Exception if it is detected.  The
+  check is best effort: for example, it cannot detect a double free if the
+  memory was reused in between.
 * `forEachAllocation ()` lists the allocations that were never freed, for
   example at the end of each request.
 * cookmem::StatsLogger gathers allocation statistics.
