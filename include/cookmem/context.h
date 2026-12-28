@@ -129,7 +129,7 @@ public:
     allocateAligned (size_type size, size_type alignment) { return m_pool.allocateAligned (size, alignment); }
 
     /**
-     * This function reallocate a memory.
+     * Change the size of allocated memory.
      *
      * @param   ptr
      *          the current memory pointer.
@@ -287,7 +287,7 @@ public:
      *
      * Otherwise, the result is the usable size.  It can be larger than the
      * requested size, because of the alignment, the minimum chunk size, or a
-     * rest of the memory chunk that was too small to split off.
+     * remainder of the memory chunk that was too small to split off.
      *
      * @param   ptr
      *          A pointer.

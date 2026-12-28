@@ -45,7 +45,7 @@ main (int argc, const char* argv[])
     {
         CachedMemCtx memCtx (cachedArena, logger);
 
-        // Allocate memory.  The memory segment saved in cachedArena are re-used.
+        // Allocate memory.  The memory segment saved in cachedArena is re-used.
         void* ptr = memCtx.allocate (100);
 
         // Change the size of the memory

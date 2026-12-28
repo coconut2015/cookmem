@@ -52,7 +52,7 @@ public:
      * @param   size
      *          the size of the segment.  This value is updated upon successful
      *          request to indicate the actual size obtained.
-     * @return  the allocated pointer.  nullptr is allocation failed.
+     * @return  the allocated pointer.  nullptr if allocation failed.
      */
     void*
     getSegment (std::size_t& size)

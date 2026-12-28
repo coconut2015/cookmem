@@ -47,8 +47,8 @@ cookmem::ALLOCATION_ALIGNMENT (16, or 8), so the low bits of both fields are
 free for flags:
 
 * `BIT_USED` (1): the chunk is in use.
-* `BIT_NOTEXACTSIZE` (2): the exact user size is stored in the last byte of
-  the chunk (see \ref impl_user_size "User Size").
+* `BIT_NOTEXACTSIZE` (2): the last byte of the chunk holds the number of bytes
+  after the user data, which gives the exact user size (see \ref impl_user_size "User Size").
 
 A request of `n` bytes, including any padding and its size byte, needs a chunk of
 `round_up (n + header size, ALLOCATION_ALIGNMENT)` bytes, but at least the
@@ -339,12 +339,12 @@ walked, since that changes the chunks while they are walked.
 * cookmem::CachedArena keeps freed segments in a size tree and hands out the
   smallest one that is large enough, whole.  It never splits or merges
   segments.  If none is large enough, it first returns the smallest cached
-  segments to the underlying arena until the segments in use, in the cache and
-  requested are together at most twice the peak size in use, including the
-  request.  Otherwise, requests that grow slowly would never fit, and every
-  segment would stay in the cache.  A limit set with `setMaxCachedSize ()`
-  replaces this one: it only counts cached segments, and is applied each time a
-  segment is freed.  If the underlying arena cannot provide a new segment, or
+  segments to the underlying arena, until the total size of the segments in the
+  cache, the segments in use and the requested one is at most twice the peak size
+  in use.  The requested segment counts toward that peak.  Without this limit, requests
+  that grow slowly would never fit a cached segment, and every segment would
+  stay in the cache.  A limit set with `setMaxCachedSize ()` replaces this one:
+  it only counts cached segments, and is applied each time a segment is freed.  If the underlying arena cannot provide a new segment, or
   fails to resize one, the smallest cached segments are returned to it until it
   can.
 

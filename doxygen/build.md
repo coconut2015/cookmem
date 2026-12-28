@@ -90,8 +90,9 @@ Pass `-DCOVERAGE=1` for code coverage (with a `Debug` build) or
 
 The performance tests compare CookMem with
 [dlmalloc](http://gee.cs.oswego.edu/dl/html/malloc.html), using both the
-red-black tree and the AVL tree.  They are built by the `release` type and
-only run on Linux.
+red-black tree and the AVL tree.  They are only available on Linux, where the
+`debug`, `release` and `profiler` types build them and run them with the tests.
+Use the `release` type for meaningful times.
 
 ```bash
 ./make.sh release

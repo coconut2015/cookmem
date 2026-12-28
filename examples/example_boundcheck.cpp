@@ -31,11 +31,11 @@ main (int argc, const char* argv[])
 
         void* ptr = memCtx.allocate (10);
 
-        // Expect output 10 because turning on padding also turning on
+        // Expect output 10 because turning on padding also turns on
         // the option to store the exact allocated size.
         std::cout << "Allocated size for ptr: " << memCtx.getSize (ptr) << std::endl;
 
-        // Intentionally write pass the allocated size.
+        // Intentionally write past the allocated size.
         memset (ptr, 0xff, 11);
 
         // Deallocation checks the configured padding byte.

@@ -172,7 +172,8 @@ since an exception can leak memory or damage the pool.  Catch exceptions inside
 them, for example if `getSegment ()` uses `new` or adds to a container.
 
 Use it as `SimpleMemContext<MyArena>`, or as `CachedMemContext<MyArena>` if
-its segments are expensive to get.  Both need a default constructor.
+its segments are expensive to get.  With both, `MyArena` needs a default
+constructor.
 
 If the arena can enlarge a segment without copying it, for example with
 `mremap`, `reallocate ()` can use this for memory that already has 256 KB or

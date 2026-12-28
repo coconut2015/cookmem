@@ -22,7 +22,8 @@ expects, and so does `create ()` of a memory context.
 * `deallocate` throws cookmem::Exception when it detects a double free
   (cookmem::MEM_ERROR_DOUBLE_FREE) or overwritten padding bytes
   (cookmem::MEM_ERROR_PADDING).  `reallocate` and `resizeInPlace` also check the
-  padding bytes when they resize or move memory.  These checks are done in release builds too.
+  padding bytes when they resize or move memory.  These checks are done in
+  release builds too.
 * The pool reports these errors, and an invalid padding size when it is
   created, to `logError (ptr, error, message, file, line)` of its logger.
   The loggers of CookMem throw cookmem::Exception there.  A custom logger
@@ -30,9 +31,9 @@ expects, and so does `create ()` of a memory context.
   returns, the pool throws cookmem::Exception itself, since it is not safe
   to go on.
 * The other functions of a custom logger must not throw, and neither must
-  `getSegment ()`, `freeSegment ()` and `resizeSegment ()` of a custom arena.  The
-  pool does not handle exceptions from them, so an exception can leak memory or
-  damage the pool.  For example, if a logger adds each event to a
+  `getSegment ()`, `freeSegment ()` and `resizeSegment ()` of a custom arena.
+  The pool does not handle exceptions from them, so an exception can leak
+  memory or damage the pool.  For example, if a logger adds each event to a
   `std::vector`, it must catch the exceptions of doing so.
 * Destructors are `noexcept` by default, so such an error detected while a
   container is being destroyed ends the program with `std::terminate`.
@@ -48,14 +49,20 @@ expects, and so does `create ()` of a memory context.
 ### Growing Memory
 
 `reallocate ()` grows memory in place if there is enough free space in or after
-it.  On Linux, memory of 256 KB or more that is at the start of a segment of its
-own, as large memory usually is, is resized with `mremap`, like in glibc.  It can
-move, but the data is not copied.  This needs cookmem::MmapArena with its default flags,
-directly or in a cookmem::CachedArena.  Otherwise the data is copied to new
-memory.
+it.  If there is not, the data is usually copied to new memory.
 
-A class derived from cookmem::MmapArena copies too, unless it specializes
-cookmem::ArenaTraits.
+On Linux, large memory can grow without a copy.  It is resized with `mremap`, as
+in glibc, so it can move, but the data is not copied.  This is tried if both are
+true:
+
+* The memory has 256 KB or more, and is the only allocation in its segment and at
+  the start of it, as large memory usually is.
+* The arena is cookmem::MmapArena with its default flags, directly or in a
+  cookmem::CachedArena.  A class derived from cookmem::MmapArena does not use
+  `mremap` unless it specializes cookmem::ArenaTraits.
+
+If it fails, for example because of a footprint limit, the pool tries to copy the
+data to new memory instead.
 
 Memory that grows to 64 KB or more by a small step, less than about 1/8 of the
 new size, and needs a new segment gets about 1/8 of its size as free space
@@ -105,30 +112,36 @@ segments to the arena right away, even when a segment becomes entirely free.
 Free segments are kept for later allocations.  After every
 cookmem::DEFAULT_TRIM_EMPTY_SEGMENTS_INTERVAL (4095) deallocations, the pool
 runs a trimming pass that releases the segments that are entirely free to the
-arena, which reduces the footprint.  As a result:
+arena, which reduces the footprint.
+
+A trimming pass also runs in these cases:
+
+* Before the pool obtains a new segment, if the footprint is at least
+  cookmem::DEFAULT_TRIM_FOOTPRINT (1 MB) and has doubled from its lowest value
+  since the last pass.
+* When a footprint limit is set and the pool cannot get the memory it needs, for
+  example because it would go over the limit.  If the pass released any segments,
+  the pool tries once more.
+
+The count of deallocations starts again after each pass.
+
+This has some effects to be aware of:
 
 * The footprint can stay higher than the memory in use until the next
-  trimming pass.  When a footprint limit is set and a new segment would go
-  over it, the pool releases the empty segments and tries once more before
-  the allocation fails.
+  trimming pass.
 * With cookmem::CachedArena, the released segments are cached by the arena
   and reused for later requests, including requests from other memory
   contexts that share the arena.  To limit the cache, the arena can return some
   of them to the underlying arena when none is large enough for a request.
   `setMaxCachedSize ()` of the arena sets a fixed limit instead.
-* `setTrimEmptySegmentsInterval ()` changes the number of deallocations
-  between trimming passes.  The default suits most programs.  A smaller
-  interval keeps the footprint smaller, but releases and obtains segments
-  more often.
-* cookmem::StatsLogger counts the trimming passes
-  (`getNumTrimEmptySegments ()`).
-* A trimming pass also runs before the pool obtains a new segment, if the
-  footprint is at least cookmem::DEFAULT_TRIM_FOOTPRINT (1 MB) and has doubled
-  from its lowest value since the last pass.  The count of deallocations then
-  starts again.
 
-The exception is a large allocation.  When an allocation of at least
-cookmem::DEFAULT_IMMEDIATE_RELEASE_THRESHOLD (256 KB) is freed and its
+`setTrimEmptySegmentsInterval ()` changes the number of deallocations between
+trimming passes.  The default suits most programs.  A smaller interval keeps the
+footprint smaller, but releases and obtains segments more often.
+cookmem::StatsLogger counts the trimming passes (`getNumTrimEmptySegments ()`).
+
+Large allocations do not wait for a trimming pass.  When an allocation of at
+least cookmem::DEFAULT_IMMEDIATE_RELEASE_THRESHOLD (256 KB) is freed and its
 segment becomes entirely free, which is usual since a large allocation gets
 a segment of its own, the segment is released right away.
 `setImmediateReleaseThreshold ()` changes the size, and 0 turns this off.
@@ -186,7 +199,25 @@ container:
 
 This is not enough if the elements have such an allocator themselves, such as
 strings in a vector: copying an element can also give the copy the context of
-the scope.
+the scope.  Create each element with the allocator of the result instead:
+
+    typedef cookmem::TLSContextProvider<MyContext, MyTag> MyContextProvider;
+    typedef cookmem::Allocator<char, MyContextProvider> CharAllocator;
+    typedef std::basic_string<char, std::char_traits<char>, CharAllocator> String;
+    typedef cookmem::Allocator<String, MyContextProvider> StringAllocator;
+
+    std::vector<String, StringAllocator> result;
+    {
+        cookmem::TLSContextScope<MyContext, MyTag> scope;
+        std::vector<String, StringAllocator> names;
+        names.push_back ("a string that is too long to be stored inside the object");
+
+        for (const String& name : names)
+        {
+            result.push_back (String (name.data (), name.size (),
+                                      CharAllocator (result.get_allocator ())));
+        }
+    }
 
 When a thread exits normally, the thread-local context is destroyed and its
 memory is returned to the system.  If a thread could end without running

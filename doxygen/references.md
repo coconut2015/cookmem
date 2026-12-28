@@ -5,14 +5,15 @@ References {#references}
 
 #### Memory Arenas
 
-Memory arena classes are used to obtain large chunks of memory. A memory arena
-can be shared by multiple memory contexts.
+Memory arena classes are used to obtain large memory segments. A memory arena
+can be shared by multiple memory contexts, except that cookmem::FixedArena has
+only one segment, so only one context can have memory from it at a time.
 
 These classes implement the cookmem::MemArena interface without explicitly
 inheriting from it. This avoids the overhead of virtual function calls and
 allows the functions to be inlined.
 
-* cookmem::FixedArena - Wraps a large chunk of pre-allocated memory and uses it as the segment.
+* cookmem::FixedArena - Uses a pre-allocated memory buffer as its only segment.
 * cookmem::MallocArena - Uses `malloc` / `free` to get a large segment.
 * cookmem::MmapArena - Uses `mmap` / `munmap` on Unix and `VirtualAlloc` / `VirtualFree` on Windows to get a large segment.
 * cookmem::CachedArena - Caches released segments for later use rather than discarding them immediately.
@@ -25,8 +26,8 @@ These classes implement the cookmem::MemLogger interface without explicitly
 inheriting from it. This avoids the overhead of virtual function calls and
 allows the functions to be inlined.
 
-* cookmem::NoActionMemLogger - Do nothing.
-* cookmem::StatsLogger - Mostly for debugging purposes to gather statistics on memory allocations.
+* cookmem::NoActionMemLogger - Does nothing, except that it throws cookmem::Exception for memory errors.
+* cookmem::StatsLogger - Gathers statistics on memory allocations, mostly for debugging.
 
 #### Memory Pool
 
@@ -46,10 +47,9 @@ cookmem::MemLogger and cookmem::MemPool to do the actual work.
 The backend components can be mixed and matched to create a suitable memory
 context.
 
-Furthermore, multiple memory contexts can share the same memory arena.
-With cookmem::CachedArena, when one memory context is done, another context
-can reuse the segments allocated by the previous context. Thus, we can further
-avoid expensive calls to allocate large segments.
+With a shared cookmem::CachedArena, when one memory context is done, another
+context can reuse the segments allocated by the previous context. This avoids
+expensive calls to allocate large segments.
 
 * cookmem::SimpleMemContext - Default uses cookmem::MmapArena + cookmem::NoActionMemLogger
 * cookmem::CachedMemContext - Default uses cookmem::CachedArena<cookmem::MmapArena> + cookmem::NoActionMemLogger
