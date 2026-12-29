@@ -1,13 +1,24 @@
 Limitations {#limitations}
 ===========
 
-### No Thread Safety
+### Thread Safety
 
-A memory context is not thread-safe.  Use each context from one thread at a
-time, for example one context per thread.  Locking support is not provided
-and is unlikely to be implemented, since this project is intended for use
-within a thread.  Consider [nedmalloc](https://github.com/ned14/nedmalloc)
-instead if you need a thread-safe allocator.
+A memory context is not thread-safe, except for cookmem::SharedMemContext.  Use
+each other context from one thread at a time, for example one context per thread.
+
+All functions of cookmem::SharedMemContext can be used by several threads at the
+same time, except for the constructor, the destructor, `releaseAll ()` and
+`releaseAllToSystem ()`.  It has these limits:
+
+* `releaseAll ()` makes all pointers invalid, so all other threads must stop using
+  the context first.
+* The visitor function of `forEachAllocation ()` must not read memory that other
+  threads can write or free at that time.
+* Its memory is divided into regions.  An allocation uses the free memory of
+  only one region, unless it would otherwise fail.  So the footprint is larger
+  than that of other contexts.  A lower limit for the number of regions reduces it.
+* An allocation cannot combine the free memory of two regions.
+* It is slower than a context for each thread.
 
 ### Alignment
 

@@ -131,11 +131,32 @@ and it cannot grow, so a footprint limit is not needed.
 ## Threads
 
 A context, and a `CachedArena`, can be used by only one thread at a time, also
-for freeing.  The simplest way is to give each thread its own context and its
-own arena.  For containers, `TLSContextProvider` creates one context per
-thread.  Such containers must stay on the thread that created them,
+for freeing, except for `SharedMemContext`.  The simplest way is to give each
+thread its own context and its own arena.  For containers, `TLSContextProvider`
+creates one context per thread.  Such containers must stay on the thread that created them,
 and must end before their context: the one of the thread, or of the
 `TLSContextScope` that was active when they were created.
+
+For data that does not belong to one thread, such as global data, use a context
+that threads share (since CookMem 2.0):
+
+```cpp
+#include <cookmem/sharedcontext.h>      // cookmem.h does not include it
+
+cookmem::SimpleSharedMemContext<> context;      // used by all threads
+```
+
+- All functions can be used by several threads at the same time, except for the
+  constructor, the destructor, `releaseAll ()` and `releaseAllToSystem ()`.  For
+  these, make sure that no other thread uses the context, for example with
+  `join ()`.
+- Any arena works.  If it is not thread-safe, such as `CachedArena`, the context
+  locks it.  Then do not use the same arena for anything else.
+- The context has several regions, with at least one segment each (64 KB by
+  default).  The default limit is two regions per hardware thread.  To save
+  memory, or with a low footprint limit, pass a lower number as the last
+  parameter of the constructor.
+- If all threads only use their own memory, a context for each is faster.
 
 ## STL containers
 
@@ -194,6 +215,10 @@ struct ArenaTraits<MyArena>
 };
 }
 ```
+
+Use `ARENA_RESIZE | ARENA_THREAD_SAFE`, or only the second flag, if several
+threads can call these functions at the same time.  The flags of `MmapArena`
+include it.
 
 `freeSegment ()` later gets exactly `newSize`.  Without the flag, memory that
 cannot grow in place is copied, which is always correct.

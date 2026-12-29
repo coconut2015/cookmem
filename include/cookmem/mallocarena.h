@@ -91,6 +91,16 @@ private:
     std::size_t m_minSize;
 };
 
+/**
+ * Several threads can use a MallocArena at the same time.
+ */
+template<>
+struct ArenaTraits<MallocArena>
+{
+    /** A combination of ArenaFlags. */
+    static const unsigned int flags = ARENA_THREAD_SAFE;
+};
+
 }   // namespace cookmem
 
 #endif  // COOK_MALLOC_MEM_ARENA_H

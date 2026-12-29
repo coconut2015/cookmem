@@ -34,9 +34,8 @@ allows the functions to be inlined.
 The memory pool allocates and deallocates smaller chunks of memory within the
 segments obtained from memory arenas.
 
-Currently, there is only a single implementation.
-
-* cookmem::MemPool
+* cookmem::MemPool - For one thread at a time.
+* cookmem::SharedMemPool - Can be used by several threads at the same time.  It has several regions: a cookmem::MemPool with a lock each.  It is in `cookmem/sharedpool.h`, which `cookmem.h` does not include.
 
 ### Memory Contexts
 
@@ -53,6 +52,8 @@ expensive calls to allocate large segments.
 
 * cookmem::SimpleMemContext - Default uses cookmem::MmapArena + cookmem::NoActionMemLogger
 * cookmem::CachedMemContext - Default uses cookmem::CachedArena<cookmem::MmapArena> + cookmem::NoActionMemLogger
+* cookmem::SharedMemContext - Uses cookmem::SharedMemPool, so it can be used by several threads at the same time.  It is in `cookmem/sharedcontext.h`, which `cookmem.h` does not include.
+* cookmem::SimpleSharedMemContext - The same with its own arena.  Default uses cookmem::MmapArena + cookmem::NoActionMemLogger
 
 ### STL Allocator
 

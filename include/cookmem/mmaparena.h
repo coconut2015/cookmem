@@ -257,18 +257,22 @@ private:
     int         m_flag;
 };
 
-#if defined(__linux__) && defined(MREMAP_MAYMOVE)
+#endif  // _WIN32
+
 /**
- * MmapArena can resize segments on Linux.
+ * Several threads can use a MmapArena at the same time.  On Linux, it can also
+ * resize segments.
  */
 template<>
 struct ArenaTraits<MmapArena>
 {
     /** A combination of ArenaFlags. */
-    static const unsigned int flags = ARENA_RESIZE;
+#if defined(__linux__) && defined(MREMAP_MAYMOVE)
+    static const unsigned int flags = ARENA_THREAD_SAFE | ARENA_RESIZE;
+#else
+    static const unsigned int flags = ARENA_THREAD_SAFE;
+#endif
 };
-#endif  // __linux__
-#endif  // _WIN32
 
 }   // namespace cookmem
 

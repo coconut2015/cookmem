@@ -6,8 +6,10 @@ Guidance for Claude Code when working in this repository.
 
 CookMem is a header-only C++11 memory context and allocator based on
 dlmalloc.  All library code is in `include/` (`cookmem.h` includes
-everything under `include/cookmem/`).  See `doxygen/implementation.md` for
-how the allocator works and how it differs from dlmalloc.
+everything under `include/cookmem/`, except `sharedpool.h` and
+`sharedcontext.h`, which need the C++ thread library).  See
+`doxygen/implementation.md` for how the allocator works and how it differs from
+dlmalloc.
 
 Layers, combined through templates rather than virtual calls:
 
@@ -17,8 +19,10 @@ Layers, combined through templates rather than virtual calls:
   want runtime polymorphism.
 - **`MemPool`** (`pool.h`) implements the dlmalloc algorithms: chunks, small
   bins, tree bins (`rbtree.h` / `avltree.h`), the designated victim and
-  segments.
+  segments.  `SharedMemPool` (`sharedpool.h`) can be used by several
+  threads.  It divides its memory into regions: a `MemPool` with a lock each.
 - **Contexts** (`context.h`) wrap a pool with an arena and a logger.
+  `SharedMemContext` (`sharedcontext.h`) wraps a `SharedMemPool`.
 - **Loggers** (`logger.h`) and the STL **`Allocator`** with context providers
   (`allocator.h`).
 

@@ -30,6 +30,44 @@ namespace cookmem
 {
 
 /**
+ * Internal use.  Finds the start of an object from a pointer to it, which can be
+ * a pointer to a base class.
+ */
+struct ObjectStart
+{
+    /** The start of an object. */
+    template<class U>
+    static void*
+    get (U* ptr)
+    {
+        return get (ptr, std::is_polymorphic<U> ());
+    }
+
+private:
+    /** The start of a polymorphic object: that of its most derived type. */
+    template<class U>
+    static void*
+    get (U* ptr, std::true_type)
+    {
+#if defined(_MSC_VER) && !defined(_CPPRTTI)
+        // The Microsoft ABI finds the start of the object through its RTTI
+        // data.  Without that data, the dynamic_cast below ends the program.
+        static_assert (!std::is_polymorphic<U>::value,
+                       "destroy () of a polymorphic type needs RTTI (/GR)");
+#endif
+        return const_cast<void*> (dynamic_cast<const volatile void*> (ptr));
+    }
+
+    /** The start of an object that is not polymorphic. */
+    template<class U>
+    static void*
+    get (U* ptr, std::false_type)
+    {
+        return const_cast<void*> (static_cast<const volatile void*> (ptr));
+    }
+};
+
+/**
  * A basic memory context that creates a MemPool based on the arena and logger
  * references user passed in.
  *
@@ -252,7 +290,7 @@ public:
         }
         // Find the start of the allocation before the destructor runs: with
         // multiple inheritance, a base class pointer can point inside it.
-        void* mem = getObjectStart (ptr, std::is_polymorphic<U> ());
+        void* mem = ObjectStart::get (ptr);
         DeallocateGuard guard (m_pool, static_cast<T*> (mem));
         ptr->~U ();
     }
@@ -571,28 +609,6 @@ private:
         Pool&   m_guardedPool;
         T*      m_ptr;
     };
-
-    /** The start of a polymorphic object: that of its most derived type. */
-    template<class U>
-    static void*
-    getObjectStart (U* ptr, std::true_type)
-    {
-#if defined(_MSC_VER) && !defined(_CPPRTTI)
-        // The Microsoft ABI finds the start of the object through its RTTI
-        // data.  Without that data, the dynamic_cast below ends the program.
-        static_assert (!std::is_polymorphic<U>::value,
-                       "destroy () of a polymorphic type needs RTTI (/GR)");
-#endif
-        return const_cast<void*> (dynamic_cast<const volatile void*> (ptr));
-    }
-
-    /** The start of an object that is not polymorphic. */
-    template<class U>
-    static void*
-    getObjectStart (U* ptr, std::false_type)
-    {
-        return const_cast<void*> (static_cast<const volatile void*> (ptr));
-    }
 
     Arena&      m_arena;
     Logger&     m_logger;
