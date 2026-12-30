@@ -39,6 +39,8 @@ builds in a directory of the same name.
 * `profiler` - like `release`, but built with `-pg` for profiling with
   `gprof`.
 * `docs` - generates the Doxygen documentation into the `docs` directory.
+  `./docsite.sh` generates the published site instead: the development version, and
+  each release from 1.7.0 on in a directory of its own.  It needs the git tags.
 * `help` - prints the usage.
 
 To run a single test, use `ctest` in the build directory, for example

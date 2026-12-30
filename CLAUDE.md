@@ -39,6 +39,7 @@ Linux / WSL (`make.sh` builds in `debug/`, `release/`, `cov/`, ...):
 ./make.sh release    # release build + tests, including performance tests
 ./make.sh cov        # coverage report in cov/test_coverage (CI uses this)
 ./make.sh docs       # Doxygen into docs/
+./docsite.sh         # the published site, with all releases, into docs/
 ```
 
 Other Linux builds, each in a separate build directory:
@@ -122,19 +123,23 @@ change, regenerate the README table and `performances/perfdata.js` with
 1. Bump `COOKMEM_VERSION_MINOR` / `PATCH` in `include/cookmem/version.h`.
    CMake reads the version from this header, and `test_version` checks it.
 2. Update the version in `doxygen/install.md` (`GIT_TAG` and
-   `find_package`).
+   `find_package`), and the link to the latest release at the end of
+   `README.md`.
 3. After the PR is merged, tag `vX.Y.Z` on `master` and create the GitHub
    release.  Then check that a new CMake project can use the tag with
-   `FetchContent`.
+   `FetchContent`.  Run the documentation workflow again, since it publishes the
+   documentation of all tags from `v1.7.0` on:
+   `gh.exe workflow run gh-pages.yml --ref master`.
 4. The vcpkg and Conan recipes in `packaging/` need the hashes of the
    release archive; see `packaging/README.md`.
 
 ## Documentation
 
 User documentation is Markdown in `doxygen/`, listed in the `INPUT` of
-`doxygen/Doxyfile.in`, and published to GitHub Pages by a workflow.  Update
-`behavior.md`, `limitations.md` or `implementation.md` when behavior
-changes.
+`doxygen/Doxyfile.in`, and published to GitHub Pages by a workflow.  The root
+of the site is `master`, and each release has a directory, such as `1.7.0/`
+(see `docsite.sh`).  Update `behavior.md`, `limitations.md` or
+`implementation.md` when behavior changes.
 
 `skills/` has agent skills for users of CookMem, who copy the directories into
 their own projects: `cookmem-choosing-arena` for new code and
