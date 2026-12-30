@@ -204,7 +204,7 @@ since it also changes where everything is placed.  It is not a fix.
 | Allocation fails under `setFootprintLimit ()` | Segments are at least 64 KB by default, and `reallocate ()` can need the old and the new block at once, unless the arena can resize the segment (large memory with `MmapArena` on Linux).  `CachedArena` can return a cached segment that is over the limit although a new one would fit: use `SimpleMemContext`. |
 | Files, locks or heap memory leak | `releaseAll ()` and destroying a context do not call destructors. |
 | Memory grows | `forEachAllocation ()` lists what is still allocated.  Call it before the release.  Free segments are kept for a while, so a high `getFootprint ()` alone is not a leak. |
-| Random failures with threads | A context is not thread-safe, not even for freeing.  Contexts that share a `CachedArena` must be on the same thread too. |
+| Random failures with threads | A context is not thread-safe, not even for freeing, unless it is a `SharedMemContext`.  Contexts that share a `CachedArena` must be on the same thread too.  With a `SharedMemContext`, check that no other thread uses the context during `releaseAll ()` or its destructor, or old memory after it.  Build with `-fsanitize=thread` to find the place. |
 | Crash or wrong data only in optimized builds | A stale pointer, an overflow or uninitialized memory first: these often show up only then.  If the checks for them find nothing, compare with `-fno-strict-aliasing` (below). |
 | Errors after a caught `cookmem::Exception` | The context is in a bad state after a memory error.  Do not use it again. |
 

@@ -330,3 +330,37 @@ destructors.  Either way, every pointer allocated from the context becomes
 invalid, including those of containers that still use it.
 
 \include example_AllocatorThreadLocal.cpp
+
+\section sharedContext Sharing a Context between Threads
+
+cookmem::SharedMemContext is a memory context for several threads.  Use it for data
+that does not belong to one thread, such as global data.  Memory allocated by one
+thread can be freed by any other, and `releaseAll ()` or the destructor frees
+everything at once.
+
+If each thread only uses its own memory, a context for each thread is simpler and
+faster.
+
+It is in its own header, `cookmem/sharedcontext.h`, which `cookmem.h` does not
+include, since it needs the C++ thread library.  On Linux with an older glibc, the
+program must be linked with `-pthread`.
+
+\include example_SharedMemContext.cpp
+
+It works with cookmem::MemContextProvider and cookmem::MemResource, so STL
+containers of several threads can use one context.  The containers
+themselves still need the usual synchronization.
+
+It also works with arenas that are not thread-safe, such as cookmem::CachedArena,
+since it locks them.  Then nothing else may use the arena at the same time.
+
+The memory is divided into regions with a lock each, so that threads rarely wait for
+each other.  Regions are only added when threads use the context at the same time.
+The last parameter of the constructor limits their number.  A lower limit saves
+memory, and a higher one can be faster with many threads:
+
+    // The default padding, and at most 8 regions.
+    cookmem::SimpleSharedMemContext<> context (cookmem::DEFAULT_PADDING_SIZE, 8);
+
+See \ref impl_shared "Sharing a Context between Threads" for how it works,
+and \ref limitations "Limitations".

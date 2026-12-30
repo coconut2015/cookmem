@@ -15,9 +15,11 @@ CookMem is not intended as a drop-in replacement for `malloc` / `free`, unlike
 allocator of a whole multithreaded program.  CookMem targets single-threaded
 use: code allocates from a memory context explicitly, and each context is
 used by one thread at a time, for example one context for each thread of an
-MPP process.  CookMem itself therefore needs no locks; only getting
+MPP process.  Such a context needs no locks; only getting
 memory from the system or returning it may synchronize.  See "Who CookMem Is
-For" below.
+For" below.  For data that does not belong to one thread, such as global data,
+several threads can share a
+[SharedMemContext](https://coconut2015.github.io/cookmem/tutorials.html#sharedContext).
 
 CookMem separates the logic for obtaining large memory segments from the
 allocation algorithm, so users can easily create a memory context for their
@@ -94,9 +96,9 @@ Compared with dlmalloc in the tests below, CookMem is:
   to 40% more time (perf_cookmem_11).
 * About the same in the other tests.
 
-Neither dlmalloc nor CookMem uses locks.  CookMem was tested with both types of
-tree for its large chunk bins: the red-black tree (RB-tree), which is the
-default, and the AVL tree.
+Neither dlmalloc nor CookMem uses locks in these tests.  CookMem was tested with
+both types of tree for its large chunk bins: the red-black tree (RB-tree), which
+is the default, and the AVL tree.
 
 An [interactive chart](https://coconut2015.github.io/cookmem/performance.html) of these results is
 available with the documentation.

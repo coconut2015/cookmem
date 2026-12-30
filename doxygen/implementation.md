@@ -282,11 +282,15 @@ the function for it.
 | Flag           | Meaning                                                    |
 |----------------|------------------------------------------------------------|
 | `ARENA_RESIZE` | `resizeSegment ()` enlarges a segment without copying it.  |
+| `ARENA_THREAD_SAFE` | Several threads can use the arena at the same time.  |
 
-cookmem::MmapArena has this flag on Linux, where it uses `mremap`.
+cookmem::MmapArena has `ARENA_RESIZE` on Linux, where it uses `mremap`.
 cookmem::CachedArena has it if the arena below it does.  Windows and other Unix
 systems have no equivalent of `mremap` that works with the memory of
 cookmem::MmapArena.
+
+cookmem::MmapArena and cookmem::MallocArena have `ARENA_THREAD_SAFE`.
+cookmem::SharedMemPool puts a lock around arenas that do not have it.
 
 The default is no flags, and they are set by specializing the template for one
 arena type.  They are not members of the arena, since a derived class would
@@ -480,6 +484,73 @@ memory is freed or resized.  dlmalloc has no equivalent.
   bin, tree, dv or new segment), along with deallocations and segments.  It
   does not count failed allocations or errors.
 
+### Sharing a Context between Threads {#impl_shared}
+
+With one lock around a pool, threads mostly wait for each other.  Other allocators
+avoid this in several ways:
+
+* glibc and jemalloc have several arenas with locks.  nedmalloc uses several
+  dlmalloc mspaces, and looks for one that is not locked.
+* tcmalloc, jemalloc and glibc also keep freed memory in a cache for each thread or
+  CPU, and only use locks when a cache is empty or full.
+* mimalloc, rpmalloc and snmalloc give each thread its own heap.  Memory freed
+  by another thread goes back to the heap that it came from, through an atomic
+  list.
+
+cookmem::SharedMemPool, which cookmem::SharedMemContext wraps, is for data that
+does not belong to a thread, so it has nothing that belongs to a thread either.
+It divides its memory into regions.  Each region is an ordinary cookmem::MemPool
+with a lock and an atomic list of freed memory.
+
+**Allocation.**  Each thread remembers which region it used last, as a hint.
+
+1. If that region is not locked, the thread uses it.
+2. Otherwise another thread uses the same region, and both would keep disturbing
+   each other.  So the thread adds a region and uses that one from now on.
+3. If the limit for the number of regions is reached, the thread uses any region
+   that is not locked, starting at a random one.  It only waits if all are locked.
+
+So there is one region if threads never use the pool at the same time, and
+otherwise threads soon use different regions.  The default limit is two for each
+hardware thread.  If an allocation fails, the empty segments of all regions are
+released, and every region is tried.
+
+**Deallocation.**  Memory must go back to the region it came from, since only that
+one can merge it with its neighbors.  The chunk header has the number of the
+region.  On 64-bit platforms it is in the upper 16 bits of the size, which no
+chunk needs, so chunks are not larger than in other contexts.  On 32-bit
+platforms, the header is 8 bytes larger.
+
+* If the region is not locked, the thread locks it and frees the chunk.
+* Otherwise, it does not wait.  It checks the chunk for errors, sets a third flag
+  in the size with an atomic operation, and pushes the chunk onto the list of the
+  region with a compare-and-swap.  The link is in the user memory, so this needs
+  no extra memory.  The flag detects a second free.
+
+**The list.**  A thread that has the lock takes the whole list with one atomic
+exchange and frees its chunks, before it allocates and before it unlocks the region.
+Since chunks are only pushed one by one and taken all at once, the list does not
+have the ABA problem.
+
+No memory stays on the list.  After unlocking, a thread looks at the list again,
+and after pushing, a thread tries to lock the region.  These operations are
+sequentially consistent, so at least one of the two threads sees what the other
+did, and frees the chunk.
+
+A thread reads the size of a chunk to find out if its neighbor can be merged,
+while another thread could set the flag there without the lock.  So the size is an
+atomic with relaxed order in these pools, which costs the same as a normal
+integer.
+
+**All regions.**  `releaseAll ()`, `validate ()`, `forEachAllocation ()` and
+`forEachLogger ()` lock all regions, and prevent new ones.  All other functions lock
+only one region at a time, so there is no deadlock.
+
+**Segments.**  Each region gets its own segments from the arena.  If the arena is not
+thread-safe, such as cookmem::CachedArena, there is a lock around it.  It is only
+needed for whole segments.  The footprint and its limit are atomic counters for all
+regions.
+
 ### dlmalloc Features That Are Not Implemented
 
 * **The top chunk and `sbrk`.**  dlmalloc grows a contiguous "top" chunk with
@@ -502,8 +573,8 @@ memory is freed or resized.  dlmalloc has no equivalent.
 * **An explicit trim call.**  dlmalloc's `malloc_trim` releases unused
   memory on request.  CookMem releases empty segments on its own schedule
   (see above); `releaseAll ()` releases everything.
-* **Thread safety.**  dlmalloc can lock each mspace (`USE_LOCKS`).  CookMem
-  contexts are not thread-safe (see \ref limitations "Limitations").
+* **Locks.**  dlmalloc can lock each mspace (`USE_LOCKS`).  Use
+  cookmem::SharedMemContext to share a context between threads (see above).
 * **`FOOTERS` mode**, where each chunk records which mspace it belongs to,
   so that freeing into the wrong mspace is detected.
 * **`independent_calloc`, `independent_comalloc` and `bulk_free`.**

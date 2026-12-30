@@ -93,7 +93,13 @@ enum ArenaFlags
      * function returns nullptr, and the segment is unchanged.  The segment is
      * later freed with exactly the new size.
      */
-    ARENA_RESIZE = 1
+    ARENA_RESIZE = 1,
+    /**
+     * Several threads can call getSegment (), freeSegment () and
+     * resizeSegment () at the same time.  Without this, a SharedMemContext
+     * locks the arena.
+     */
+    ARENA_THREAD_SAFE = 2
 };
 
 /**
@@ -102,7 +108,8 @@ enum ArenaFlags
  *
  * The flags are not inherited: a class that is derived from an arena starts
  * without any, since it may replace functions of its base class.  If it does
- * not change how segments are obtained and freed, it can use the same flags:
+ * not change how segments are obtained and freed, it can use the same flags.
+ * With those of MmapArena or MallocArena, it must also be thread-safe:
  *
  *     template<>
  *     struct cookmem::ArenaTraits<MyArena> : cookmem::ArenaTraits<cookmem::MmapArena>

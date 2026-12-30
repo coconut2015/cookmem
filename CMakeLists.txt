@@ -247,6 +247,14 @@ add_executable(test_cachedarena
 add_test(NAME test_cachedarena
 	COMMAND test_cachedarena)
 
+# .. test_sharedcontext
+find_package(Threads REQUIRED)
+add_executable(test_sharedcontext
+	tests/test_sharedcontext.cpp)
+target_link_libraries(test_sharedcontext Threads::Threads)
+add_test(NAME test_sharedcontext
+	COMMAND test_sharedcontext)
+
 # .. test_mmaparena
 add_executable(test_mmaparena
 	tests/test_mmaparena.cpp)
@@ -504,6 +512,12 @@ find_package(Threads REQUIRED)
 target_link_libraries(example_AllocatorThreadLocal Threads::Threads)
 add_test(NAME example_AllocatorThreadLocal
 	COMMAND example_AllocatorThreadLocal)
+
+add_executable(example_SharedMemContext
+	examples/example_SharedMemContext.cpp)
+target_link_libraries(example_SharedMemContext Threads::Threads)
+add_test(NAME example_SharedMemContext
+	COMMAND example_SharedMemContext)
 
 # -- code coverage -----------------------------------------------------------
 # test_coverage builds the test and example executables, runs the tests once
