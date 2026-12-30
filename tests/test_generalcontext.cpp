@@ -846,6 +846,30 @@ test8 ()
             thread.join ();
         }
     }
+
+    // A visitor can use other contexts for the first time in its thread, also while
+    // the thread still refers to a context that was destroyed.
+    runThread ([&]
+    {
+        Context context;
+        context.allocate (10);
+        {
+            Context destroyed;
+            destroyed.allocate (10);
+        }
+        Context other1;
+        Context other2;
+        std::size_t total = 0;
+        context.forEachAllocation ([&] (void*, std::size_t size)
+        {
+            total += size;
+            other1.allocate (size);
+            other2.deallocate (other2.allocate (size));
+        });
+        ASSERT_EQ (true, total >= 10);
+        ASSERT_EQ ((std::size_t) 1, countAllocations (other1));
+        ASSERT_EQ ((std::size_t) 0, countAllocations (other2));
+    });
     return 0;
 }
 

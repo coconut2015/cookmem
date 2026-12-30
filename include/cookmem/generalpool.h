@@ -426,7 +426,7 @@ public:
             // A thread that exits now either finishes with its cache first, or
             // does not find the pool anymore.
             std::lock_guard<std::mutex> lock (m_link->mutex);
-            m_link->pool = nullptr;
+            m_link->pool.store (nullptr, std::memory_order_release);
         }
         releaseSegments ();
         while (m_caches != nullptr)
@@ -1294,9 +1294,10 @@ private:
     struct Link
     {
         std::atomic<size_type>  numUsers;
-        /** Protects pool, and the lists of caches in it. */
+        /** Protects the lists of caches in the pool, and changes of the pointer to it. */
         std::mutex              mutex;
-        GeneralMemPool*         pool;
+        /** nullptr once the destructor of the pool has started. */
+        std::atomic<GeneralMemPool*>    pool;
 
         explicit Link (GeneralMemPool* p)
         : numUsers (1),
@@ -1704,12 +1705,9 @@ private:
         while (*place != nullptr)
         {
             ThreadEntry* entry = *place;
-            bool isUnused;
-            {
-                std::lock_guard<std::mutex> lock (entry->link->mutex);
-                isUnused = entry->link->pool == nullptr;
-            }
-            if (isUnused)
+            // This must not lock the mutex.  The thread already has it if a visitor of
+            // forEachAllocation () uses another pool.
+            if (entry->link->pool.load (std::memory_order_acquire) == nullptr)
             {
                 if (state.link == entry->link)
                 {
@@ -1732,7 +1730,7 @@ private:
     {
         {
             std::lock_guard<std::mutex> lock (entry->link->mutex);
-            GeneralMemPool* pool = entry->link->pool;
+            GeneralMemPool* pool = entry->link->pool.load (std::memory_order_relaxed);
             if (pool != nullptr)
             {
                 pool->parkCache (entry->cache);
