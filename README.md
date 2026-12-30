@@ -20,6 +20,9 @@ memory from the system or returning it may synchronize.  See "Who CookMem Is
 For" below.  For data that does not belong to one thread, such as global data,
 several threads can share a
 [SharedMemContext](https://coconut2015.github.io/cookmem/tutorials.html#sharedContext).
+For many allocations by several threads, a
+[GeneralMemContext](https://coconut2015.github.io/cookmem/tutorials.html#generalContext)
+has thread caches like those of jemalloc.
 
 CookMem separates the logic for obtaining large memory segments from the
 allocation algorithm, so users can easily create a memory context for their
@@ -33,7 +36,8 @@ Quick Start
 -----------
 
 CookMem is header-only.  Add the `include` directory to your include path and
-include `cookmem.h`.
+include `cookmem.h`, or `cookmem_mt.h` for the contexts that several threads can
+share.
 
 ```cpp
 #include <cookmem.h>

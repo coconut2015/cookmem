@@ -255,6 +255,20 @@ target_link_libraries(test_sharedcontext Threads::Threads)
 add_test(NAME test_sharedcontext
 	COMMAND test_sharedcontext)
 
+# .. test_generalcontext_nomemory
+add_executable(test_generalcontext_nomemory
+	tests/test_generalcontext_nomemory.cpp)
+target_link_libraries(test_generalcontext_nomemory Threads::Threads)
+add_test(NAME test_generalcontext_nomemory
+	COMMAND test_generalcontext_nomemory)
+
+# .. test_generalcontext
+add_executable(test_generalcontext
+	tests/test_generalcontext.cpp)
+target_link_libraries(test_generalcontext Threads::Threads)
+add_test(NAME test_generalcontext
+	COMMAND test_generalcontext)
+
 # .. test_mmaparena
 add_executable(test_mmaparena
 	tests/test_mmaparena.cpp)
@@ -518,6 +532,12 @@ add_executable(example_SharedMemContext
 target_link_libraries(example_SharedMemContext Threads::Threads)
 add_test(NAME example_SharedMemContext
 	COMMAND example_SharedMemContext)
+
+add_executable(example_GeneralMemContext
+	examples/example_GeneralMemContext.cpp)
+target_link_libraries(example_GeneralMemContext Threads::Threads)
+add_test(NAME example_GeneralMemContext
+	COMMAND example_GeneralMemContext)
 
 # -- code coverage -----------------------------------------------------------
 # test_coverage builds the test and example executables, runs the tests once

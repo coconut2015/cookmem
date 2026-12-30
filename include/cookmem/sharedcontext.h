@@ -27,7 +27,7 @@
 #include "mmaparena.h"
 #include "sharedpool.h"
 
-// This header is not part of cookmem.h, so that programs that do not share
+// This header is in cookmem_mt.h but not in cookmem.h, so that programs that do not share
 // memory between threads do not need the C++ thread library.
 
 namespace cookmem

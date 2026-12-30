@@ -1,6 +1,6 @@
 ---
 name: cookmem-choosing-arena
-description: Use when writing or changing C++ code that creates a CookMem memory context (cookmem.h, MemContext, SimpleMemContext, CachedMemContext, MmapArena, MallocArena, FixedArena, CachedArena, cookmem::Allocator, TLSContextProvider), to choose the right arena and context. Covers memory limits with setFootprintLimit, many short-lived or nested contexts, fixed buffers, threads and STL containers. Always checks that a context with a footprint limit does not use CachedArena without a reason.
+description: Use when writing or changing C++ code that creates a CookMem memory context (cookmem.h, MemContext, SimpleMemContext, CachedMemContext, SharedMemContext, GeneralMemContext, MmapArena, MallocArena, FixedArena, CachedArena, cookmem::Allocator, TLSContextProvider), to choose the right arena and context. Covers memory limits with setFootprintLimit, many short-lived or nested contexts, fixed buffers, threads and STL containers. Always checks that a context with a footprint limit does not use CachedArena without a reason.
 ---
 
 # Choosing a CookMem arena and context
@@ -131,8 +131,8 @@ and it cannot grow, so a footprint limit is not needed.
 ## Threads
 
 A context, and a `CachedArena`, can be used by only one thread at a time, also
-for freeing, except for `SharedMemContext`.  The simplest way is to give each
-thread its own context and its own arena.  For containers, `TLSContextProvider`
+for freeing, except for `SharedMemContext` and `GeneralMemContext`.  The simplest
+way is to give each thread its own context and its own arena.  For containers, `TLSContextProvider`
 creates one context per thread.  Such containers must stay on the thread that created them,
 and must end before their context: the one of the thread, or of the
 `TLSContextScope` that was active when they were created.
@@ -141,7 +141,7 @@ For data that does not belong to one thread, such as global data, use a context
 that threads share (since CookMem 2.0):
 
 ```cpp
-#include <cookmem/sharedcontext.h>      // cookmem.h does not include it
+#include <cookmem_mt.h>     // cookmem.h does not have this context
 
 cookmem::SimpleSharedMemContext<> context;      // used by all threads
 ```
@@ -157,6 +157,24 @@ cookmem::SimpleSharedMemContext<> context;      // used by all threads
   memory, or with a low footprint limit, pass a lower number as the last
   parameter of the constructor.
 - If all threads only use their own memory, a context for each is faster.
+
+If several threads allocate a lot and free memory of each other, use a
+`GeneralMemContext` (since CookMem 2.0).  It has a cache for each thread, like
+jemalloc, so it is much faster than a `SharedMemContext`, but keeps more free memory:
+
+```cpp
+#include <cookmem_mt.h>     // cookmem.h does not have this context
+
+cookmem::SimpleGeneralMemContext<> context;     // used by all threads
+```
+
+- No other thread may use it during `releaseAll ()`, `releaseAllToSystem ()`,
+  `validate ()`, `forEachAllocation ()` or the destructor.
+- With a low footprint limit (less than about 1 MB for each thread), use a
+  `SharedMemContext` instead.  Free blocks in the cache of a thread do not
+  help the others, and segments usually have at least 1 MB.
+- Do not give it a logger for normal use, since every call then locks it.
+- Do not use it for one thread only.  `CachedMemContext` needs less memory.
 
 ## STL containers
 

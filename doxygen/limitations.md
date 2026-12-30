@@ -3,8 +3,9 @@ Limitations {#limitations}
 
 ### Thread Safety
 
-A memory context is not thread-safe, except for cookmem::SharedMemContext.  Use
-each other context from one thread at a time, for example one context per thread.
+A memory context is not thread-safe, except for cookmem::SharedMemContext and
+cookmem::GeneralMemContext.  Use each other context from one thread at a time, for
+example one context per thread.
 
 All functions of cookmem::SharedMemContext can be used by several threads at the
 same time, except for the constructor, the destructor, `releaseAll ()` and
@@ -20,6 +21,29 @@ same time, except for the constructor, the destructor, `releaseAll ()` and
 * An allocation cannot combine the free memory of two regions.
 * It is slower than a context for each thread.
 
+cookmem::GeneralMemContext has other limits:
+
+* No other thread may use the context during `releaseAll ()`,
+  `releaseAllToSystem ()`, `validate ()`, `forEachAllocation ()` and the
+  destructor.  Threads that used it before can still be running, or exit.  The
+  visitor of `forEachAllocation ()` must not wait for one of them to exit.
+* Threads keep free blocks in their caches, which other threads cannot use.  So with
+  a footprint limit, an allocation can fail although there is enough free memory.
+* Each size class has its own slabs, so free memory of one size is only used for
+  another once a whole slab is free.
+* The first segment has at least 1 MB, unless the arena or the footprint limit only allows a
+  smaller one.
+* Without padding, a double free is only detected right away if the memory was not
+  written or reused after the first one.  Otherwise it can be reported later, by a
+  call that empties a cache, or not at all.
+* A pointer into the middle of a small block is only reported in debug builds.
+* If a thread ends without running thread-local destructors, its cache stays in use
+  until the context is destroyed, or `releaseAll ()` is called.
+* Any logger other than cookmem::NoActionMemLogger is locked for every call, so
+  threads then wait for each other.
+* Its own tables come from `malloc ()`, not from the arena, and do not count for the
+  footprint.
+
 ### Alignment
 
 Every pointer returned by `allocate ()` of a memory context is aligned to
@@ -29,7 +53,8 @@ cookmem::ALLOCATION_ALIGNMENT, which is twice the size of `std::size_t`:
 For a larger alignment, use `allocateAligned (size, alignment)`.  The
 alignment must be a power of 2.  The memory is freed with `deallocate ()`.
 `reallocate ()` keeps the memory in place when it shrinks, but if it has to
-move the memory, the new memory has only the normal alignment.
+move the memory, the new memory has only the normal alignment.  With
+cookmem::GeneralMemContext, it can also move the memory when it shrinks.
 
 To find an aligned address, the pool takes a chunk that is larger than the
 request by the alignment plus the minimum chunk size (32 bytes on 64-bit

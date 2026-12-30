@@ -341,8 +341,8 @@ everything at once.
 If each thread only uses its own memory, a context for each thread is simpler and
 faster.
 
-It is in its own header, `cookmem/sharedcontext.h`, which `cookmem.h` does not
-include, since it needs the C++ thread library.  On Linux with an older glibc, the
+Include `cookmem_mt.h` to use it.  `cookmem.h` does not have it, since it needs the
+C++ thread library.  On Linux with an older glibc, the
 program must be linked with `-pthread`.
 
 \include example_SharedMemContext.cpp
@@ -364,3 +364,37 @@ memory, and a higher one can be faster with many threads:
 
 See \ref impl_shared "Sharing a Context between Threads" for how it works,
 and \ref limitations "Limitations".
+
+\section generalContext A General Purpose Context for Several Threads
+
+cookmem::GeneralMemContext is also a memory context for several threads, for programs
+that allocate a lot in all of them.  It is the counterpart of allocators such as
+jemalloc: each thread has a cache of free blocks, so most calls need no lock.
+
+\include example_GeneralMemContext.cpp
+
+Which context to use for several threads:
+
+| | Context for each thread | cookmem::SharedMemContext | cookmem::GeneralMemContext |
+|---|---|---|---|
+| Memory can be freed by any thread | no | yes | yes |
+| Speed with several threads | fast | slower | fastest for small memory |
+| Free memory that is kept | little | little, for each region | more, in caches and slabs |
+| Something belongs to a thread | the context | nothing | a cache, until the thread exits |
+| Double free after the memory was written | detected | detected | often detected later |
+
+When a thread exits, its cache goes back to the context, and the next new thread uses
+it.  `thread_local` objects can still use the context in their destructors, if it still
+exists then.  The context can be destroyed while threads that used it are running, as
+long as they do not use it anymore.
+
+It is in `cookmem_mt.h` too.
+
+`releaseEmptySegments ()` gives back what is free, for example after a phase of the
+program that needed much memory.  It cannot empty the caches of other threads that are
+running.  They do this themselves the next time that one of their caches is empty or
+full.  Without this call, free memory is given back over time, as long as the context is
+used.
+
+See \ref impl_general "Thread Caches and Slabs" for how it works, and
+\ref limitations "Limitations".
