@@ -551,6 +551,63 @@ thread-safe, such as cookmem::CachedArena, there is a lock around it.  It is onl
 needed for whole segments.  The footprint and its limit are atomic counters for all
 regions.
 
+### Thread Caches and Slabs {#impl_general}
+
+cookmem::GeneralMemPool, which cookmem::GeneralMemContext wraps, does not use the
+dlmalloc algorithms.  Its design is mostly that of jemalloc, with the transfer caches of
+tcmalloc.  No code of them is used.
+
+**Size classes.**  A request of up to 32 KB is rounded up to one of 40 sizes (44 on
+32-bit platforms): multiples of the alignment first, then four for each power of 2.
+
+**Thread caches.**  Each thread has an array of free blocks for each size class.  An
+allocation takes the last one, and a deallocation adds one, without a lock or an atomic
+operation.  A cache that is often both empty and full gets larger.  Blocks that were
+not needed for some time are given back.
+
+**Transfer caches.**  When an array is empty or full, up to 128 blocks are exchanged at
+once with an array that all threads share, one for each size class with a lock.  If
+one thread allocates and another one frees, the blocks go back to the first one this
+way, and nothing else is touched.
+
+**Slabs.**  If the transfer cache cannot help, blocks come from slabs: runs of 16 KB
+frames that are divided into blocks of one size.  A bitmap outside of the slab has
+the free blocks.  The slab that became usable last is used first, so that others can
+get entirely empty.  An empty slab is freed, unless it is the only one with free blocks.
+
+**Heaps.**  Slabs and larger allocations are runs of frames in segments of 1 MB to 32 MB,
+or smaller ones if the arena or the footprint limit does not allow this.
+Free runs are merged with their neighbors, and have bins by size.  There are
+several heaps with a lock each.  As with the regions above, a thread uses the heap
+that it used last, and moves to a new one if that is locked.  There are at most as
+many as hardware threads.
+jemalloc calls its heaps "arenas".  They are not CookMem arenas, which only provide
+segments.  All heaps of a pool get their segments from the same CookMem arena.
+
+**The frame map.**  Blocks have no headers.  A tree with two levels has an entry for
+each frame, with the size class and the address of the bookkeeping data.  It is read
+without a lock.  Only the parts for addresses in use are resident.
+
+**Very large memory**, of 4 MB or more, has a segment of its own, which is released
+when it is freed.  If the arena has `ARENA_RESIZE`, `reallocate ()` can move
+it without copying.
+
+**Releasing memory.**  Empty segments of up to 32 MB in total, or half of the footprint if
+that is more, are kept.  From time to time, but at most once per second, a heap that is
+used releases half of what was always empty since the last time.
+
+**Thread exit.**  The first use of a pool by a thread adds the cache to a list of the
+thread.  A `thread_local` object goes through this list when the thread exits, and gives
+each cache back to its pool.  The pool keeps the blocks of up to 8 such caches for new
+threads.  The list refers to a small object that outlives the pool, so it
+does not matter which one ends first.  After that, the thread can still use the pool, but
+without a cache.
+
+**Errors.**  A free block has two words computed from its address and a random number.
+`deallocate ()` reports a double free if it finds them.  If they were
+overwritten, the bitmap shows the error when the block goes back to its slab.  With
+padding, the exact size is stored at the end of the block.
+
 ### dlmalloc Features That Are Not Implemented
 
 * **The top chunk and `sbrk`.**  dlmalloc grows a contiguous "top" chunk with
@@ -574,7 +631,8 @@ regions.
   memory on request.  CookMem releases empty segments on its own schedule
   (see above); `releaseAll ()` releases everything.
 * **Locks.**  dlmalloc can lock each mspace (`USE_LOCKS`).  Use
-  cookmem::SharedMemContext to share a context between threads (see above).
+  cookmem::SharedMemContext or cookmem::GeneralMemContext to share a context
+  between threads (see above).
 * **`FOOTERS` mode**, where each chunk records which mspace it belongs to,
   so that freeing into the wrong mspace is detected.
 * **`independent_calloc`, `independent_comalloc` and `bulk_free`.**

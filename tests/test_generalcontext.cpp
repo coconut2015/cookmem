@@ -1,0 +1,1624 @@
+/*
+ * Copyright (c) 2026 Heng Yuan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#include <cookmem.h>
+#include <cookmem/generalcontext.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <new>
+#include <set>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "unittest.h"
+
+typedef cookmem::SimpleGeneralMemContext<>  Context;
+
+// These must compile, also for arenas that cannot resize segments.
+template class cookmem::GeneralMemPool<cookmem::MallocArena>;
+template class cookmem::GeneralMemContext<cookmem::MallocArena>;
+template class cookmem::GeneralMemContext<cookmem::MmapArena, cookmem::StatsLogger>;
+
+/** Run a function on another thread, and wait for it. */
+static void
+runThread (const std::function<void ()>& function)
+{
+    std::thread thread (function);
+    thread.join ();
+}
+
+/** Expect that a function reports an error. */
+static int
+expectError (cookmem::MemError_et error, const std::function<void ()>& function)
+{
+    try
+    {
+        function ();
+    }
+    catch (const cookmem::Exception& e)
+    {
+        ASSERT_EQ ((int) error, (int) e.getError ());
+        return 0;
+    }
+    throw unittest::UnitTestAssertException (__FILE__, __LINE__);
+}
+
+/** Count the allocations of all threads. */
+static std::size_t
+countAllocations (Context& context)
+{
+    std::size_t count = 0;
+    std::size_t result = context.forEachAllocation ([&] (void*, std::size_t)
+    {
+        ++count;
+    });
+    ASSERT_EQ (count, result);
+    return result;
+}
+
+/** A thread that runs functions one at a time, and does not exit in between. */
+class Worker
+{
+public:
+    Worker ()
+    : m_function (nullptr),
+      m_state (IDLE),
+      m_thread (&Worker::loop, this)
+    {
+    }
+
+    ~Worker ()
+    {
+        m_state = EXIT;
+        m_thread.join ();
+    }
+
+    void
+    run (const std::function<void ()>& function)
+    {
+        m_function = &function;
+        m_state = RUN;
+        while (m_state != IDLE)
+        {
+            std::this_thread::yield ();
+        }
+    }
+
+private:
+    enum State { IDLE, RUN, EXIT };
+
+    void
+    loop ()
+    {
+        for (;;)
+        {
+            const State state = m_state;
+            if (state == EXIT)
+            {
+                return;
+            }
+            if (state == RUN)
+            {
+                (*m_function) ();
+                m_state = IDLE;
+            }
+            std::this_thread::yield ();
+        }
+    }
+
+    const std::function<void ()>*   m_function;
+    std::atomic<State>              m_state;
+    std::thread                     m_thread;
+};
+
+struct Counter
+{
+    static int      count;
+    std::uint64_t   value;
+
+    explicit Counter (std::uint64_t v)
+    : value (v)
+    {
+        if (v == 0)
+        {
+            throw 1;
+        }
+        ++count;
+    }
+
+    ~Counter ()
+    {
+        --count;
+    }
+};
+
+int Counter::count = 0;
+
+/** The same functions as MemContext, with all sizes. */
+static int
+test1 ()
+{
+    for (int padding = 0; padding <= cookmem::MAX_PADDING_SIZE; padding += cookmem::MAX_PADDING_SIZE)
+    {
+        Context context (static_cast<std::uint8_t> (padding));
+        ASSERT_EQ (padding, (int) context.getPaddingSize ());
+        context.deallocate (nullptr);
+        ASSERT_EQ ((std::size_t) 0, context.getSize (nullptr));
+        ASSERT_EQ (false, context.resizeInPlace (nullptr, 10));
+
+        std::vector<std::pair<unsigned char*, std::size_t>> blocks;
+        for (std::size_t size = 0; size < 12000000; size += 1 + size / 50)
+        {
+            unsigned char* ptr = static_cast<unsigned char*> (context.allocate (size));
+            ASSERT_EQ (true, ptr != nullptr);
+            ASSERT_EQ ((std::size_t) 0, reinterpret_cast<std::uintptr_t> (ptr) % cookmem::ALLOCATION_ALIGNMENT);
+            const std::size_t userSize = context.getSize (ptr);
+            ASSERT_EQ (true, padding == 0 ? userSize >= size : userSize == size);
+            // All of the size can be used.
+            std::memset (ptr, static_cast<int> (blocks.size () % 251), userSize);
+            blocks.push_back (std::make_pair (ptr, userSize));
+        }
+        context.validate ();
+        ASSERT_EQ (blocks.size (), countAllocations (context));
+        for (std::size_t i = 0; i < blocks.size (); ++i)
+        {
+            unsigned char* ptr = blocks[i].first;
+            ASSERT_EQ (true, context.contains (ptr));
+            ASSERT_EQ (true, context.contains (ptr, true));
+            ASSERT_EQ (false, context.contains (ptr + 1, true));
+            for (std::size_t k = 0; k < blocks[i].second; k += 1 + k / 8)
+            {
+                ASSERT_EQ ((int) (i % 251), (int) ptr[k]);
+            }
+            context.deallocate (ptr);
+        }
+        ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+        context.validate ();
+        context.releaseEmptySegments ();
+        ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+        ASSERT_EQ (true, context.getMaxFootprint () > 12000000);
+
+        // Reused memory is zeroed too.
+        void* dirty = context.allocate (400);
+        std::memset (dirty, 1, 400);
+        context.deallocate (dirty);
+        unsigned char* zeros = static_cast<unsigned char*> (context.callocate (100, 4));
+        ASSERT_EQ (dirty, (void*) zeros);
+        for (int i = 0; i < 400; ++i)
+        {
+            ASSERT_EQ (0, (int) zeros[i]);
+        }
+
+        // Sizes that cannot be satisfied, or that would overflow.
+        const std::size_t MAX_SIZE = ~static_cast<std::size_t> (0);
+        for (std::size_t size : { MAX_SIZE, MAX_SIZE - 7, MAX_SIZE - 20, MAX_SIZE - 5000, MAX_SIZE / 2 + 1, MAX_SIZE / 4 + 1 })
+        {
+            ASSERT_EQ (true, context.allocate (size) == nullptr);
+            ASSERT_EQ (true, context.allocateAligned (size, 64) == nullptr);
+            ASSERT_EQ (true, context.reallocate (zeros, size) == nullptr);
+            ASSERT_EQ (true, context.callocate (size, 1) == nullptr);
+            ASSERT_EQ (true, context.callocate (2, size) == nullptr);
+            ASSERT_EQ (false, context.resizeInPlace (zeros, size));
+        }
+        ASSERT_EQ (true, context.callocate (0, MAX_SIZE) != nullptr);
+        ASSERT_EQ (0, (int) zeros[399]);
+        context.deallocate (zeros);
+        context.validate ();
+    }
+    return 0;
+}
+
+/** create () and destroy (), with the object destroyed by another thread. */
+static int
+test2 ()
+{
+    Context context;
+    Counter* counter = context.create<Counter> (5u);
+    ASSERT_EQ (1, Counter::count);
+    runThread ([&] { context.destroy (counter); });
+    ASSERT_EQ (0, Counter::count);
+    context.destroy (static_cast<Counter*> (nullptr));
+
+    bool caught = false;
+    try
+    {
+        context.create<Counter> (0u);
+    }
+    catch (int)
+    {
+        caught = true;
+    }
+    ASSERT_EQ (true, caught);
+    ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+
+    // Without memory.
+    context.releaseAll ();
+    context.setFootprintLimit (1);
+    ASSERT_EQ ((std::size_t) 1, context.getFootprintLimit ());
+    caught = false;
+    try
+    {
+        context.create<Counter> (1u);
+    }
+    catch (const std::bad_alloc&)
+    {
+        caught = true;
+    }
+    ASSERT_EQ (true, caught);
+    ASSERT_EQ (true, context.allocate (100000) == nullptr);
+    ASSERT_EQ (true, context.allocate (10000000) == nullptr);
+    context.setFootprintLimit (0);
+    ASSERT_EQ (true, context.allocate (10) != nullptr);
+    return 0;
+}
+
+/** All alignments. */
+static int
+test3 ()
+{
+    for (int padding = 0; padding < 8; padding += 5)
+    {
+        Context context (static_cast<std::uint8_t> (padding));
+        ASSERT_EQ (true, context.allocateAligned (10, 0) == nullptr);
+        ASSERT_EQ (true, context.allocateAligned (10, 48) == nullptr);
+        ASSERT_EQ (true, context.allocateAligned (10, ~static_cast<std::size_t> (0) / 2 + 1) == nullptr);
+        std::vector<void*> blocks;
+        for (std::size_t alignment = 1; alignment <= 8 * 1024 * 1024; alignment *= 2)
+        {
+            for (std::size_t size : { 0, 1, 40, 100, 1000, 4100, 20000, 32768, 40000, 100000, 5000000 })
+            {
+                void* ptr = context.allocateAligned (size, alignment);
+                ASSERT_EQ (true, ptr != nullptr);
+                ASSERT_EQ ((std::size_t) 0, reinterpret_cast<std::uintptr_t> (ptr) % alignment);
+                ASSERT_EQ (true, context.getSize (ptr) >= size);
+                std::memset (ptr, 1, size);
+                blocks.push_back (ptr);
+            }
+            context.validate ();
+        }
+        for (void* ptr : blocks)
+        {
+            context.deallocate (ptr);
+        }
+        ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+        context.releaseEmptySegments ();
+        ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+    }
+    return 0;
+}
+
+/**
+ * Count how often memory moves while it grows by small steps.  Arenas that can resize
+ * segments may move larger memory than this each time, but without copying it.
+ */
+template<class Arena>
+static int
+countMoves (std::size_t maxSize)
+{
+    cookmem::SimpleGeneralMemContext<Arena> context;
+    void* ptr = nullptr;
+    int numMoves = 0;
+    for (std::size_t size = 100000; size < maxSize; size += 10000)
+    {
+        void* newPtr = context.reallocate (ptr, size);
+        ASSERT_EQ (true, newPtr != nullptr);
+        numMoves += newPtr != ptr;
+        ptr = newPtr;
+        // Something else that needs the memory after it.
+        context.allocate (33000);
+    }
+    context.validate ();
+    return numMoves;
+}
+
+/** Resizing keeps the data. */
+template<class C>
+static int
+resizeRandomly (C& context)
+{
+    struct Item
+    {
+        unsigned char*  ptr;
+        std::size_t     size;
+    };
+    std::vector<Item> items (20);
+    for (Item& item : items)
+    {
+        item.ptr = nullptr;
+        item.size = 0;
+    }
+    std::uint32_t random = 12345;
+    for (int i = 0; i < 6000; ++i)
+    {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        const std::size_t index = (random >> 8) % items.size ();
+        Item& item = items[index];
+        std::size_t size = (random >> 4) % (static_cast<std::size_t> (1) << (random % 21));
+        if (random % 500 == 0)
+        {
+            size += 5000000;
+        }
+        else if (random % 3 == 0)
+        {
+            size = item.size + size % 5000;
+        }
+        const std::size_t oldSize = item.size;
+        if (random % 5 == 0)
+        {
+            const bool isResized = context.resizeInPlace (item.ptr, size);
+            ASSERT_EQ (true, isResized || item.ptr == nullptr || size > oldSize);
+            size = isResized ? size : oldSize;
+        }
+        else
+        {
+            item.ptr = static_cast<unsigned char*> (context.reallocate (item.ptr, size));
+            ASSERT_EQ (true, item.ptr != nullptr);
+        }
+        item.size = size;
+        ASSERT_EQ (true, context.getSize (item.ptr) >= size);
+        const std::size_t end = oldSize < size ? oldSize : size;
+        for (std::size_t k = 0; k < end; k += 1 + k / 16)
+        {
+            ASSERT_EQ ((int) index, (int) item.ptr[k]);
+        }
+        if (end != 0)
+        {
+            ASSERT_EQ ((int) index, (int) item.ptr[end - 1]);
+        }
+        if (size > end)
+        {
+            std::memset (item.ptr + end, (int) index, size - end);
+        }
+        if (i % 100 == 0)
+        {
+            context.validate ();
+        }
+    }
+    return 0;
+}
+
+static int
+test4 ()
+{
+    {
+        Context context;
+        resizeRandomly (context);
+    }
+    {
+        Context context (3);
+        resizeRandomly (context);
+    }
+    {
+        // This arena cannot resize segments.
+        cookmem::SimpleGeneralMemContext<cookmem::MallocArena> context;
+        resizeRandomly (context);
+    }
+
+    // Shrinking a lot gives back the memory.
+    Context context;
+    void* ptr = context.allocate (30000);
+    ASSERT_NE (ptr, context.reallocate (ptr, 100));
+    ptr = context.allocate (10000000);
+    ptr = context.reallocate (ptr, 10);
+    context.releaseEmptySegments ();
+    ASSERT_EQ (true, context.getFootprint () < 5000000);
+    // But not if the block has the same size.
+    ASSERT_EQ (ptr, context.reallocate (ptr, 9));
+
+    // Large memory grows in place if there is free memory after it, and gives it
+    // back when it shrinks.
+    context.releaseAll ();
+    char* large = static_cast<char*> (context.allocate (100000));
+    ASSERT_EQ (true, context.resizeInPlace (large, 300000));
+    char* next = static_cast<char*> (context.allocate (100000));
+    ASSERT_EQ (true, next >= large + 300000);
+    ASSERT_EQ (false, context.resizeInPlace (large, 400000));
+    ASSERT_EQ (true, context.resizeInPlace (large, 100000));
+    ASSERT_EQ (true, context.getSize (large) < 150000);
+    void* between = context.allocate (190000);
+    ASSERT_EQ (true, between > large && between < next);
+    // It also grows if exactly all of the free memory is needed.
+    context.deallocate (between);
+    ASSERT_EQ (true, context.resizeInPlace (large, static_cast<std::size_t> (next - large)));
+    ASSERT_EQ (static_cast<std::size_t> (next - large), context.getSize (large));
+    context.validate ();
+
+    // Without memory for a copy, shrinking works in place.
+    ptr = context.allocate (30000);
+    for (std::size_t size = 100; size != 0; size = 0)
+    {
+        context.setFootprintLimit (1);
+        while (context.allocate (size) != nullptr)
+        {
+        }
+        ASSERT_EQ (ptr, context.reallocate (ptr, size));
+        ASSERT_EQ (true, context.reallocate (ptr, 1000000) == nullptr);
+        ASSERT_EQ (true, context.contains (ptr, true));
+    }
+
+    // Memory that grows by small steps is not copied each time.
+    ASSERT_EQ (true, countMoves<cookmem::MmapArena> (cookmem::GeneralMemPool<cookmem::MmapArena>::MIN_DIRECT_SIZE) < 100);
+    ASSERT_EQ (true, countMoves<cookmem::MallocArena> (9000000) < 100);
+    return 0;
+}
+
+/** Errors are detected. */
+static int
+test5 ()
+{
+    for (std::size_t size : { 10, 300, 32000, 100000, 5000000 })
+    {
+        // The memory is freed by this thread or another one, and then again.
+        Context context (4);
+        Worker worker;
+        void* ptrs[3];
+        for (void*& ptr : ptrs)
+        {
+            ptr = context.allocate (size);
+        }
+        context.deallocate (ptrs[0]);
+        worker.run ([&] { context.deallocate (ptrs[1]); });
+        for (int i = 0; i < 2; ++i)
+        {
+            // The segment of very large memory is gone.
+            const cookmem::MemError_et error = size == 5000000 ? cookmem::MEM_ERROR_GENERAL : cookmem::MEM_ERROR_DOUBLE_FREE;
+            const auto test = [&]
+            {
+                expectError (error, [&] { context.deallocate (ptrs[i]); });
+                expectError (error, [&] { context.reallocate (ptrs[i], 5); });
+                expectError (error, [&] { context.resizeInPlace (ptrs[i], 5); });
+                ASSERT_EQ ((std::size_t) 0, context.getSize (ptrs[i]));
+                ASSERT_EQ (false, context.contains (ptrs[i], true));
+            };
+            test ();
+            worker.run (test);
+        }
+
+        // Bytes after the memory were overwritten.
+        char* chars = static_cast<char*> (ptrs[2]);
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            const char old = chars[size + i];
+            chars[size + i] = 0;
+            expectError (cookmem::MEM_ERROR_PADDING, [&] { context.deallocate (chars); });
+            expectError (cookmem::MEM_ERROR_PADDING, [&] { context.reallocate (chars, 5); });
+            chars[size + i] = old;
+        }
+        ASSERT_EQ (size, context.getSize (chars));
+        context.deallocate (chars);
+        ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+        context.validate ();
+    }
+
+    {
+        // The exact size after the padding was overwritten too.
+        Context context (1);
+        char* chars = static_cast<char*> (context.allocate (32768 - 1 - sizeof (std::size_t)));
+        std::memset (chars + 32768 - sizeof (std::size_t), 0, sizeof (std::size_t));
+        expectError (cookmem::MEM_ERROR_PADDING, [&] { context.getSize (chars); });
+        expectError (cookmem::MEM_ERROR_PADDING, [&] { countAllocations (context); });
+        expectError (cookmem::MEM_ERROR_PADDING, [&] { context.deallocate (chars); });
+    }
+
+    {
+        // Memory that was written after it was freed is only found later.
+        Context context;
+        void* ptr = context.allocate (100);
+        context.deallocate (ptr);
+        std::memset (ptr, 1, 100);
+        context.deallocate (ptr);
+        expectError (cookmem::MEM_ERROR_DOUBLE_FREE, [&] { context.releaseEmptySegments (); });
+    }
+    {
+        // An exiting thread cannot report it.
+        Context context;
+        std::atomic<int> numThreads (0);
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 10; ++i)
+        {
+            threads.emplace_back ([&]
+            {
+                void* ptr = context.allocate (100);
+                ++numThreads;
+                while (numThreads < 10)
+                {
+                    std::this_thread::yield ();
+                }
+                context.deallocate (ptr);
+                std::memset (ptr, 1, 100);
+                context.deallocate (ptr);
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join ();
+        }
+        expectError (cookmem::MEM_ERROR_DOUBLE_FREE, [&] { context.releaseEmptySegments (); });
+    }
+
+    // A context reports a wrong padding size.
+    expectError (cookmem::MEM_ERROR_GENERAL, [] { Context context (cookmem::MAX_PADDING_SIZE + 1); });
+
+    // Pointers of another context, and pointers into large memory.
+    Context context;
+    Context other;
+    context.allocate (10);
+    for (std::size_t size : { 10, 100000, 5000000 })
+    {
+        void* ptr = other.allocate (size);
+        ASSERT_EQ (false, context.contains (ptr));
+        ASSERT_EQ (false, context.contains (ptr, true));
+        ASSERT_EQ ((std::size_t) 0, context.getSize (ptr));
+        expectError (cookmem::MEM_ERROR_GENERAL, [&] { context.deallocate (ptr); });
+        expectError (cookmem::MEM_ERROR_GENERAL, [&] { context.reallocate (ptr, 20); });
+        if (size > 10)
+        {
+            void* inside = static_cast<char*> (ptr) + 64;
+            expectError (cookmem::MEM_ERROR_DOUBLE_FREE, [&] { other.deallocate (inside); });
+        }
+        other.deallocate (ptr);
+    }
+    int local = 0;
+    expectError (cookmem::MEM_ERROR_GENERAL, [&] { context.deallocate (&local); });
+    context.validate ();
+    other.validate ();
+    return 0;
+}
+
+/** Each block has its size and a pattern, which are checked before it is freed. */
+struct Block
+{
+    std::uint32_t   size;
+    std::uint32_t   seed;
+
+    static Block*
+    create (Context& context, std::uint32_t seed)
+    {
+        std::uint32_t size = static_cast<std::uint32_t> (sizeof (Block)) + seed % 400;
+        if (seed % 97 == 0)
+        {
+            size += seed % 20000;
+        }
+        if (seed % 4999 == 0)
+        {
+            size += 300000;
+        }
+        Block* block = static_cast<Block*> (context.allocate (size));
+        ASSERT_EQ (true, block != nullptr);
+        block->seed = seed;
+        block->fill (size, sizeof (Block));
+        return block;
+    }
+
+    void
+    fill (std::uint32_t newSize, std::size_t start)
+    {
+        size = newSize;
+        unsigned char* bytes = reinterpret_cast<unsigned char*> (this);
+        for (std::size_t i = start; i < size; ++i)
+        {
+            bytes[i] = static_cast<unsigned char> (seed + i);
+        }
+    }
+
+    void
+    check (std::size_t end) const
+    {
+        const unsigned char* bytes = reinterpret_cast<const unsigned char*> (this);
+        for (std::size_t i = sizeof (Block); i < end; ++i)
+        {
+            if (bytes[i] != static_cast<unsigned char> (seed + i))
+            {
+                throw unittest::UnitTestAssertException (__FILE__, __LINE__);
+            }
+        }
+    }
+};
+
+/** Many threads allocate, resize and free blocks of each other. */
+static int
+test6 ()
+{
+    const int NUM_THREADS = 6;
+    const int NUM_SLOTS = 512;
+    for (std::uint8_t padding = 0; padding < 8; padding += 7)
+    {
+        Context context (padding);
+        std::vector<std::atomic<Block*>> slots (NUM_SLOTS);
+        for (std::atomic<Block*>& slot : slots)
+        {
+            slot = nullptr;
+        }
+        std::atomic<int> numErrors (0);
+        for (int round = 0; round < 3; ++round)
+        {
+            std::vector<std::thread> threads;
+            for (int t = 0; t < NUM_THREADS; ++t)
+            {
+                threads.emplace_back ([&, t]
+                {
+                    std::uint32_t random = static_cast<std::uint32_t> (round * NUM_THREADS + t + 1) * 2654435769u;
+                    try
+                    {
+                        for (int i = 0; i < 20000; ++i)
+                        {
+                            random ^= random << 13;
+                            random ^= random >> 17;
+                            random ^= random << 5;
+                            Block* block = (random & 3) != 0 ? Block::create (context, random >> 4) : nullptr;
+                            block = slots[(random >> 8) % NUM_SLOTS].exchange (block);
+                            if (block == nullptr)
+                            {
+                                continue;
+                            }
+                            block->check (block->size);
+                            if ((random & 0x70) == 0)
+                            {
+                                const std::uint32_t oldSize = block->size;
+                                const std::uint32_t newSize = static_cast<std::uint32_t> (sizeof (Block)) + (random >> 12) % 2000;
+                                block = static_cast<Block*> (context.reallocate (block, newSize));
+                                block->check (oldSize < newSize ? oldSize : newSize);
+                                block->fill (newSize, sizeof (Block));
+                                block->check (newSize);
+                            }
+                            context.deallocate (block);
+                        }
+                    }
+                    catch (...)
+                    {
+                        ++numErrors;
+                    }
+                });
+            }
+            for (std::thread& thread : threads)
+            {
+                thread.join ();
+            }
+            ASSERT_EQ (0, numErrors.load ());
+            context.validate ();
+
+            std::size_t numUsed = 0;
+            for (std::atomic<Block*>& slot : slots)
+            {
+                numUsed += slot != nullptr;
+            }
+            ASSERT_EQ (numUsed, countAllocations (context));
+            context.validate ();
+        }
+        ASSERT_EQ (true, context.getNumThreadCaches () <= NUM_THREADS + 1u);
+
+        for (std::atomic<Block*>& slot : slots)
+        {
+            if (slot != nullptr)
+            {
+                context.deallocate (slot);
+            }
+        }
+        context.releaseEmptySegments ();
+        ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+    }
+    return 0;
+}
+
+
+/** The cache of a thread that exits is used by the next one. */
+static int
+test7 ()
+{
+    Context context;
+    std::vector<void*> ptrs;
+    for (int i = 0; i < 50; ++i)
+    {
+        runThread ([&]
+        {
+            for (void* ptr : ptrs)
+            {
+                context.deallocate (ptr);
+            }
+            ptrs.clear ();
+            for (int j = 0; j < 2000; ++j)
+            {
+                ptrs.push_back (context.allocate (1000));
+            }
+        });
+        ASSERT_EQ (1u, context.getNumThreadCaches ());
+        context.validate ();
+        ASSERT_EQ (ptrs.size (), countAllocations (context));
+    }
+    ASSERT_EQ (true, context.getMaxFootprint () < 5000000);
+    runThread ([&]
+    {
+        for (void* ptr : ptrs)
+        {
+            context.deallocate (ptr);
+        }
+    });
+    // Nothing stays in the caches of exited threads.
+    context.releaseEmptySegments ();
+    ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+
+    // Many threads that exit at the same time.
+    for (int round = 0; round < 3; ++round)
+    {
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 20; ++t)
+        {
+            threads.emplace_back ([&]
+            {
+                for (int i = 0; i < 300; ++i)
+                {
+                    context.deallocate (context.allocate (i * 7));
+                }
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join ();
+        }
+        context.validate ();
+        ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+    }
+    ASSERT_EQ (true, context.getNumThreadCaches () <= 21);
+    return 0;
+}
+
+/** Threads that outlive contexts, and contexts that are used by turns. */
+static int
+test8 ()
+{
+    Worker worker;
+    for (int i = 0; i < 100; ++i)
+    {
+        Context context1;
+        Context context2;
+        void* ptr1 = nullptr;
+        void* ptr2 = nullptr;
+        worker.run ([&]
+        {
+            for (int j = 0; j < 5; ++j)
+            {
+                ptr1 = context1.allocate (10);
+                ptr2 = context2.allocate (10);
+                context1.deallocate (context1.allocate (20));
+            }
+        });
+        context2.deallocate (context2.allocate (10));
+        ASSERT_EQ (true, context1.contains (ptr1, true));
+        ASSERT_EQ (false, context1.contains (ptr2));
+        ASSERT_EQ (true, context2.contains (ptr2, true));
+        context1.deallocate (ptr1);
+        ASSERT_EQ (2u, context1.getNumThreadCaches ());
+        ASSERT_EQ (2u, context2.getNumThreadCaches ());
+        ASSERT_EQ ((std::size_t) 4, countAllocations (context1));
+    }
+
+    // Threads that exit while the context is destroyed.
+    for (int i = 0; i < 200; ++i)
+    {
+        std::vector<std::thread> threads;
+        std::atomic<int> numDone (0);
+        {
+            Context context;
+            for (int t = 0; t < 3; ++t)
+            {
+                threads.emplace_back ([&]
+                {
+                    context.deallocate (context.allocate (10));
+                    ++numDone;
+                });
+            }
+            while (numDone != 3)
+            {
+                std::this_thread::yield ();
+            }
+            if (i % 2 == 0)
+            {
+                // These functions do not count exiting threads as users either.
+                context.releaseAll ();
+                context.validate ();
+                ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+            }
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join ();
+        }
+    }
+    return 0;
+}
+
+/** The footprint limit, and what can be found when it is reached. */
+static int
+test9 ()
+{
+    const std::size_t LIMIT = 8 * 1024 * 1024;
+    Context context;
+    context.setFootprintLimit (LIMIT);
+    for (std::size_t size : { 40, 1000, 20000, 200000 })
+    {
+        // All of the memory is available for each size after the one before, also
+        // if other threads freed it.
+        std::vector<void*> ptrs;
+        void* ptr;
+        while ((ptr = context.allocate (size)) != nullptr)
+        {
+            ptrs.push_back (ptr);
+        }
+        ASSERT_EQ (true, ptrs.size () * size > LIMIT * 7 / 10);
+        ASSERT_EQ (true, context.getFootprint () <= LIMIT);
+        ASSERT_EQ (true, context.allocateAligned (LIMIT / 4, 32768) == nullptr);
+        runThread ([&]
+        {
+            for (void* p : ptrs)
+            {
+                context.deallocate (p);
+            }
+        });
+        context.validate ();
+    }
+    ASSERT_EQ (true, context.getMaxFootprint () <= LIMIT);
+    ASSERT_EQ (true, context.allocate (LIMIT + 1) == nullptr);
+    ASSERT_EQ (true, context.allocate (LIMIT * 3 / 4) != nullptr);
+    return 0;
+}
+
+/** Threads give back what is in their caches when it is asked for. */
+static int
+test10 ()
+{
+    Context context;
+    Worker worker;
+    // The slab for this size is in the first segment, which is small.
+    context.allocate (20);
+    worker.run ([&]
+    {
+        // The last blocks that it frees stay in its cache, and are in different
+        // segments.
+        std::vector<void*> ptrs;
+        for (int i = 0; i < 4000; ++i)
+        {
+            ptrs.push_back (context.allocate (8000));
+        }
+        for (std::size_t i = 0; i < ptrs.size (); ++i)
+        {
+            if (i % 500 != 0)
+            {
+                context.deallocate (ptrs[i]);
+            }
+        }
+        for (std::size_t i = 0; i < ptrs.size (); i += 500)
+        {
+            context.deallocate (ptrs[i]);
+        }
+    });
+    context.releaseEmptySegments ();
+    ASSERT_EQ (true, context.getFootprint () > 5000000);
+    // This size is not in its cache.
+    worker.run ([&] { context.allocate (20); });
+    context.releaseEmptySegments ();
+    ASSERT_EQ (true, context.getFootprint () < 5000000);
+    ASSERT_EQ ((std::size_t) 2, countAllocations (context));
+    context.releaseAll ();
+
+    // Blocks that a thread does not need anymore leave its cache.
+    std::vector<void*> ptrs;
+    for (int i = 0; i < 100; ++i)
+    {
+        ptrs.push_back (context.allocate (100));
+    }
+    const std::set<void*> unused (ptrs.begin (), ptrs.end ());
+    for (void* p : ptrs)
+    {
+        context.deallocate (p);
+    }
+    for (int round = 0; round < 200; ++round)
+    {
+        for (void*& p : ptrs)
+        {
+            p = context.allocate (30000);
+        }
+        for (void* p : ptrs)
+        {
+            context.deallocate (p);
+        }
+    }
+    // So another thread gets them.
+    int numShared = 0;
+    runThread ([&]
+    {
+        for (int i = 0; i < 1000; ++i)
+        {
+            numShared += unused.count (context.allocate (100)) != 0 ? 1 : 0;
+        }
+    });
+    ASSERT_EQ (true, numShared > 90);
+    context.validate ();
+    ASSERT_EQ ((std::size_t) 1000, countAllocations (context));
+    return 0;
+}
+
+/** All threads can allocate again after releaseAll (). */
+static int
+test11 ()
+{
+    Context context;
+    Worker workers[3];
+    void* ptrs[3];
+    for (int round = 0; round < 20; ++round)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            workers[i].run ([&]
+            {
+                ptrs[i] = context.allocate (100);
+                for (int j = 0; j < 1000; ++j)
+                {
+                    void* ptr = context.allocate (j * 50);
+                    if (j % 3 == 0)
+                    {
+                        context.deallocate (ptr);
+                    }
+                }
+                context.allocate (5000000);
+            });
+        }
+        workers[0].run ([&] { context.deallocate (ptrs[1]); });
+        context.validate ();
+        if (round % 2 == 0)
+        {
+            context.releaseAll ();
+        }
+        else
+        {
+            context.releaseAllToSystem ();
+        }
+        ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+        ASSERT_EQ (false, context.contains (ptrs[0]));
+        ASSERT_EQ (false, context.contains (ptrs[0], true));
+        ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+        context.validate ();
+    }
+    return 0;
+}
+
+/** The context locks an arena that is not thread-safe. */
+static int
+test12 ()
+{
+    typedef cookmem::CachedArena<cookmem::MmapArena>    Cache;
+    cookmem::MmapArena mmapArena;
+    Cache cache (mmapArena);
+    {
+        cookmem::GeneralMemContext<Cache> context (cache);
+        ASSERT_EQ (&cache, &context.getArena ());
+        const cookmem::GeneralMemContext<Cache>& constContext = context;
+        ASSERT_EQ ((const Cache*) &cache, &constContext.getArena ());
+        ASSERT_EQ (constContext.getPool ().getPaddingSize (), context.getPool ().getPaddingSize ());
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t)
+        {
+            threads.emplace_back ([&]
+            {
+                for (int i = 0; i < 200; ++i)
+                {
+                    void* ptr = context.allocate (5000000);
+                    ptr = context.reallocate (ptr, 6000000);
+                    context.deallocate (context.allocate (900000));
+                    context.deallocate (ptr);
+                }
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join ();
+        }
+        context.validate ();
+    }
+    ASSERT_EQ (true, cache.getCachedSize () > 0);
+    {
+        cookmem::GeneralMemContext<Cache> context (cache);
+        context.allocate (10);
+        context.releaseAllToSystem ();
+    }
+    ASSERT_EQ ((std::size_t) 0, cache.getCachedSize ());
+    return 0;
+}
+
+/** The logger gets matching sizes from all threads. */
+static int
+test13 ()
+{
+    for (int padding = 0; padding < 2; ++padding)
+    {
+        cookmem::SimpleGeneralMemContext<cookmem::MmapArena, cookmem::StatsLogger> context (static_cast<std::uint8_t> (padding));
+        std::vector<std::thread> threads;
+        std::atomic<void*> slots[16];
+        for (std::atomic<void*>& slot : slots)
+        {
+            slot = nullptr;
+        }
+        for (int t = 0; t < 4; ++t)
+        {
+            threads.emplace_back ([&, t]
+            {
+                for (int i = 0; i < 2000; ++i)
+                {
+                    void* ptr = context.allocate ((i * 131 + t) % 50000);
+                    if (i % 4 == 0)
+                    {
+                        ptr = context.reallocate (ptr, (i * 577 + t) % 100000);
+                    }
+                    if (i % 500 == 0)
+                    {
+                        ptr = context.reallocate (ptr, 5000000);
+                        ptr = context.reallocate (ptr, 7000000);
+                        context.resizeInPlace (ptr, 6999000);
+                    }
+                    context.deallocate (slots[(i * 7 + t) % 16].exchange (ptr));
+                }
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join ();
+        }
+        std::size_t used = 0;
+        const std::size_t count = context.forEachAllocation ([&] (void*, std::size_t size) { used += size; });
+        int numLoggers = 0;
+        const auto check = [&] (cookmem::StatsLogger& logger)
+        {
+            const cookmem::MemStatistics& stats = logger.getStats ();
+            ++numLoggers;
+            ASSERT_EQ (count, stats.getNumAllocations () - stats.getNumDeallocations ());
+            ASSERT_EQ (used, stats.getCurrentAllocated ());
+            ASSERT_EQ (context.getFootprint (), stats.getCurrentSegmentSize ());
+        };
+        context.forEachLogger (check);
+        ASSERT_EQ (1, numLoggers);
+
+        ASSERT_EQ (true, context.callocate (~static_cast<std::size_t> (0), 2) == nullptr);
+        context.releaseEmptySegments ();
+        context.releaseAll ();
+        used = 0;
+        context.forEachLogger ([&] (cookmem::StatsLogger& logger)
+        {
+            ASSERT_EQ ((std::size_t) 0, logger.getStats ().getCurrentAllocated ());
+            ASSERT_EQ ((std::size_t) 0, logger.getStats ().getCurrentSegments ());
+            ASSERT_EQ (true, logger.getStats ().getNumTrimEmptySegments () >= 1);
+        });
+    }
+    return 0;
+}
+
+/** Uses the context while its thread exits. */
+struct LateUser
+{
+    Context*    context;
+    void*       ptr;
+
+    LateUser ()
+    : context (nullptr),
+      ptr (nullptr)
+    {
+    }
+
+    ~LateUser ()
+    {
+        if (context != nullptr)
+        {
+            context->deallocate (ptr);
+            context->deallocate (context->allocate (100));
+            ptr = context->reallocate (context->allocate (100), 200);
+        }
+    }
+};
+
+/** thread_local objects can use the context while the thread exits. */
+static int
+test14 ()
+{
+    Context context;
+    for (int i = 0; i < 10; ++i)
+    {
+        runThread ([&]
+        {
+            // Destroyed after the cache was given back.
+            static thread_local LateUser user;
+            user.context = &context;
+            user.ptr = context.allocate (100);
+        });
+    }
+    ASSERT_EQ ((std::size_t) 10, countAllocations (context));
+    ASSERT_EQ (1u, context.getNumThreadCaches ());
+    context.validate ();
+    return 0;
+}
+
+/** STL containers of several threads use one context. */
+static int
+test15 ()
+{
+    typedef cookmem::MemContextProvider<Context>            Provider;
+    typedef cookmem::Allocator<char, Provider>              CharAllocator;
+    typedef std::basic_string<char, std::char_traits<char>, CharAllocator>  String;
+    typedef cookmem::Allocator<std::pair<const int, String>, Provider>      MapAllocator;
+    typedef std::map<int, String, std::less<int>, MapAllocator>             Map;
+
+    Context context;
+    {
+        Provider provider (context);
+        Map map ((std::less<int> ()), MapAllocator (provider));
+        std::mutex mutex;
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t)
+        {
+            threads.emplace_back ([&, t]
+            {
+                for (int i = 0; i < 2000; ++i)
+                {
+                    String text (100 + i % 50, 'a', CharAllocator (provider));
+                    std::lock_guard<std::mutex> lock (mutex);
+                    map.erase ((i * 7 + t) % 500);
+                    map.emplace (i % 500, std::move (text));
+                }
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join ();
+        }
+        ASSERT_EQ (true, !map.empty ());
+    }
+    ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+    context.validate ();
+    return 0;
+}
+
+/** An arena whose segments have any size and address, and which fails at times. */
+class OddArena
+{
+public:
+    OddArena ()
+    : m_numCalls (0),
+      m_failInterval (0),
+      m_size (0)
+    {
+    }
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        if (++m_numCalls, m_failInterval != 0 && m_numCalls % m_failInterval == 0)
+        {
+            return nullptr;
+        }
+        const std::size_t offset = (m_numCalls * 7 % 1000 + 1) * cookmem::ALLOCATION_ALIGNMENT;
+        size += m_numCalls * 13 % 3000;
+        char* mem = static_cast<char*> (std::malloc (size + offset));
+        if (mem == nullptr)
+        {
+            return nullptr;
+        }
+        // Segments can have any content.
+        std::memset (mem, 0xff, size + offset);
+        std::memcpy (mem + offset - sizeof (offset), &offset, sizeof (offset));
+        m_size += size;
+        return mem + offset;
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        std::size_t offset;
+        std::memcpy (&offset, static_cast<char*> (ptr) - sizeof (offset), sizeof (offset));
+        std::free (static_cast<char*> (ptr) - offset);
+        m_size -= size;
+        return false;
+    }
+
+    void
+    releaseAll ()
+    {
+    }
+
+    unsigned int    m_numCalls;
+    unsigned int    m_failInterval;
+    std::size_t     m_size;
+};
+
+static int
+test16 ()
+{
+    OddArena arena;
+    {
+        cookmem::GeneralMemContext<OddArena> context (arena, 2);
+        resizeRandomly (context);
+        ASSERT_EQ (arena.m_size, context.getFootprint ());
+        context.releaseAll ();
+        ASSERT_EQ ((std::size_t) 0, arena.m_size);
+
+        // Failures do not damage anything.
+        std::vector<void*> ptrs (300, nullptr);
+        int numFailed = 0;
+        for (int i = 0; i < 6000; ++i)
+        {
+            arena.m_failInterval = 1 + i % 3;
+            void*& ptr = ptrs[(i * 37) % 300];
+            const std::size_t size = (i * 7919) % (i % 10 == 0 ? 5000000 : 50000);
+            void* newPtr = i % 3 == 0 ? context.reallocate (ptr, size) : context.allocate (size);
+            if (newPtr == nullptr)
+            {
+                ++numFailed;
+                continue;
+            }
+            if (i % 3 != 0)
+            {
+                context.deallocate (ptr);
+            }
+            ptr = newPtr;
+            std::memset (ptr, 1, size);
+            if (i % 50 == 0)
+            {
+                context.validate ();
+                context.releaseEmptySegments ();
+            }
+        }
+        ASSERT_EQ (true, numFailed > 0);
+        ASSERT_EQ (arena.m_size, context.getFootprint ());
+    }
+    ASSERT_EQ ((std::size_t) 0, arena.m_size);
+    return 0;
+}
+
+/** Large memory of many threads, while others release and look at memory. */
+static int
+test17 ()
+{
+    Context context;
+    void* fixed = context.allocate (10);
+    std::atomic<int> numErrors (0);
+    std::vector<std::thread> threads;
+    std::atomic<void*> slots[8];
+    for (std::atomic<void*>& slot : slots)
+    {
+        slot = nullptr;
+    }
+    for (int t = 0; t < 8; ++t)
+    {
+        threads.emplace_back ([&, t]
+        {
+            try
+            {
+                for (int i = 0; i < 3000; ++i)
+                {
+                    const std::size_t size = 33000 + (i * 7919 + t) % 900000;
+                    char* ptr = static_cast<char*> (i % 5 == 0 ? context.allocateAligned (size, 65536) : context.allocate (size));
+                    ptr[0] = ptr[size - 1] = 1;
+                    if (i % 7 == 0)
+                    {
+                        ptr = static_cast<char*> (context.reallocate (ptr, size + 50000));
+                        ptr[size + 49999] = 1;
+                    }
+                    context.deallocate (slots[(i + t) % 8].exchange (ptr));
+                    if (i % 300 == t)
+                    {
+                        context.releaseEmptySegments ();
+                        ASSERT_EQ (true, context.contains (fixed));
+                        ASSERT_EQ (true, context.contains (fixed, true));
+                        context.getNumThreadCaches ();
+                    }
+                }
+            }
+            catch (...)
+            {
+                ++numErrors;
+            }
+        });
+    }
+    for (std::thread& thread : threads)
+    {
+        thread.join ();
+    }
+    ASSERT_EQ (0, numErrors.load ());
+    context.validate ();
+    for (std::atomic<void*>& slot : slots)
+    {
+        context.deallocate (slot);
+    }
+    ASSERT_EQ ((std::size_t) 1, countAllocations (context));
+    context.deallocate (fixed);
+    context.releaseEmptySegments ();
+    ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+    return 0;
+}
+
+/** Memory that always moves from one thread to another comes back. */
+static int
+test18 ()
+{
+    Context context;
+    std::atomic<void**> box (nullptr);
+    std::atomic<int> numFreed (0);
+    std::thread consumer ([&]
+    {
+        for (int i = 0; i < 2000; ++i)
+        {
+            void** batch;
+            while ((batch = box.exchange (nullptr)) == nullptr)
+            {
+                std::this_thread::yield ();
+            }
+            for (int k = 0; k < 100; ++k)
+            {
+                numFreed += batch[k] != nullptr ? 1 : 0;
+                context.deallocate (batch[k]);
+            }
+            context.deallocate (batch);
+        }
+    });
+    for (int i = 0; i < 2000; ++i)
+    {
+        void** batch = static_cast<void**> (context.allocate (100 * sizeof (void*)));
+        for (int k = 0; k < 100; ++k)
+        {
+            batch[k] = context.allocate (500);
+        }
+        while (box != nullptr)
+        {
+            std::this_thread::yield ();
+        }
+        box = batch;
+    }
+    consumer.join ();
+    // 100 MB went through it.
+    ASSERT_EQ (200000, numFreed.load ());
+    ASSERT_EQ (true, context.getMaxFootprint () < 10000000);
+    ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+    context.validate ();
+    return 0;
+}
+
+/** Memory that is empty for some time is given back without being asked. */
+static int
+test19 ()
+{
+    Context context;
+    std::vector<void*> ptrs;
+    for (int i = 0; i < 100; ++i)
+    {
+        ptrs.push_back (context.allocate (900000));
+    }
+    ASSERT_EQ (true, context.getFootprint () > 90000000);
+    for (void* ptr : ptrs)
+    {
+        context.deallocate (ptr);
+    }
+    // There is a limit without waiting.
+    ASSERT_EQ (true, context.getFootprint () < 60000000);
+    const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now ();
+    while (context.getFootprint () > 10000000)
+    {
+        context.deallocate (context.allocate (100000));
+        ASSERT_EQ (true, std::chrono::steady_clock::now () - begin < std::chrono::seconds (60));
+    }
+    context.validate ();
+    return 0;
+}
+
+/** Errors that leave the memory as it was. */
+static int
+test20 ()
+{
+    expectError (cookmem::MEM_ERROR_GENERAL, [] { Context context (255); });
+
+    Context context;
+    context.setFootprintLimit (8000000);
+    char* ptr = static_cast<char*> (context.allocate (5000000));
+    std::memset (ptr, 1, 5000000);
+    ASSERT_EQ (true, context.reallocate (ptr, 10000000) == nullptr);
+    ASSERT_EQ (true, context.contains (ptr, true));
+    ASSERT_EQ (false, context.contains (ptr + 16, true));
+    ASSERT_EQ (1, (int) ptr[4999999]);
+    context.deallocate (ptr);
+    ASSERT_EQ (false, context.contains (ptr, true));
+    ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+    return 0;
+}
+
+/** An arena with addresses that are larger than the pool supports. */
+class HighArena
+{
+public:
+    /** Whether new segments are at a high address too, not only those that grow. */
+    bool        isHigh = false;
+    /** How far high addresses start below the limit. */
+    std::size_t offset = 0;
+    int         numSegments = 0;
+    /** Called once, by the next call of getSegment (). */
+    std::function<void ()>  callback;
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        ++numSegments;
+        if (callback)
+        {
+            std::function<void ()> function;
+            function.swap (callback);
+            function ();
+        }
+        return isHigh ? getHighAddress () : m_arena.getSegment (size);
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        --numSegments;
+        return ptr >= getHighAddress () ? false : m_arena.freeSegment (ptr, size);
+    }
+
+    void*
+    resizeSegment (void* ptr, std::size_t oldSize, std::size_t)
+    {
+        m_arena.freeSegment (ptr, oldSize);
+        return getHighAddress ();
+    }
+
+    void
+    releaseAll () { }
+
+private:
+    cookmem::MmapArena  m_arena;
+
+    // Nothing is there, so the pool must not use it.
+    void*
+    getHighAddress () const
+    {
+        return reinterpret_cast<void*> ((static_cast<std::uintptr_t> (1) << (sizeof (void*) * 6)) - offset);
+    }
+};
+
+namespace cookmem
+{
+template<>
+struct ArenaTraits<HighArena>
+{
+    // The tests never call it from two threads at once.
+    static const unsigned int flags = ARENA_RESIZE | ARENA_THREAD_SAFE;
+};
+}
+
+/** Addresses that are too large are not mixed up with others. */
+static int
+test21 ()
+{
+    if (sizeof (void*) < 8)
+    {
+        return 0;
+    }
+    HighArena arena;
+    {
+        cookmem::GeneralMemContext<HighArena> context (arena);
+        arena.isHigh = true;
+        ASSERT_EQ (true, context.allocate (100) == nullptr);
+        ASSERT_EQ (true, context.allocate (5000000) == nullptr);
+        // This one starts below the limit.
+        arena.offset = 1048576;
+        ASSERT_EQ (true, context.allocate (5000000) == nullptr);
+        arena.offset = 0;
+        ASSERT_EQ (0, arena.numSegments);
+        arena.isHigh = false;
+        void* ptr = context.allocate (5000000);
+        ASSERT_EQ (true, ptr != nullptr);
+        expectError (cookmem::MEM_ERROR_GENERAL, [&] { context.reallocate (ptr, 10000000); });
+        ASSERT_EQ (1, arena.numSegments);
+    }
+    ASSERT_EQ (0, arena.numSegments);
+    {
+        // The memory moves to addresses that start below the limit.
+        cookmem::GeneralMemContext<HighArena> context (arena);
+        void* ptr = context.allocate (5000000);
+        ASSERT_EQ (true, ptr != nullptr);
+        arena.offset = 1048576;
+        expectError (cookmem::MEM_ERROR_GENERAL, [&] { context.reallocate (ptr, 10000000); });
+    }
+    ASSERT_EQ (0, arena.numSegments);
+    return 0;
+}
+
+/** Releasing memory at an address that is too large does not affect other memory. */
+static int
+test22 ()
+{
+    // With one hardware thread there is only one heap, so the worker would wait.
+    if (sizeof (void*) < 8 || std::thread::hardware_concurrency () == 1)
+    {
+        return 0;
+    }
+    HighArena arena;
+    {
+        cookmem::GeneralMemContext<HighArena> context (arena);
+        // The first heap is locked while it gets a segment, so the worker uses another.
+        void* other = nullptr;
+        arena.callback = [&]
+        {
+            std::thread ([&] { other = context.allocate (50000); }).join ();
+        };
+        ASSERT_EQ (true, context.allocate (50000) != nullptr);
+        ASSERT_EQ (true, other != nullptr);
+        ASSERT_EQ (2, arena.numSegments);
+
+        // Move memory to an address with the same lower 48 bits.
+        void* ptr = context.allocate (5000000);
+        ASSERT_EQ (true, ptr != nullptr);
+        arena.offset = 0 - reinterpret_cast<std::size_t> (other);
+        expectError (cookmem::MEM_ERROR_GENERAL, [&] { context.reallocate (ptr, 10000000); });
+    }
+    ASSERT_EQ (0, arena.numSegments);
+    return 0;
+}
+
+int
+main (int argc, const char* argv[])
+{
+    (void) argc;
+    (void) argv;
+    try
+    {
+        test1 ();
+        test2 ();
+        test3 ();
+        test4 ();
+        test5 ();
+        test6 ();
+        test7 ();
+        test8 ();
+        test9 ();
+        test10 ();
+        test11 ();
+        test12 ();
+        test13 ();
+        test14 ();
+        test15 ();
+        test16 ();
+        test17 ();
+        test18 ();
+        test19 ();
+        test20 ();
+        test21 ();
+        test22 ();
+    }
+    catch (const unittest::UnitTestException& e)
+    {
+        std::cout << "Assertion failed at " << e.getFile () << ":" << e.getLine () << std::endl;
+        return 1;
+    }
+    catch (const cookmem::Exception& e)
+    {
+        std::cout << e.getMessage () << " " << e.getFile () << ":" << e.getLine () << std::endl;
+        return 1;
+    }
+    return 0;
+}

@@ -35,7 +35,8 @@ The memory pool allocates and deallocates smaller chunks of memory within the
 segments obtained from memory arenas.
 
 * cookmem::MemPool - For one thread at a time.
-* cookmem::SharedMemPool - Can be used by several threads at the same time.  It has several regions: a cookmem::MemPool with a lock each.  It is in `cookmem/sharedpool.h`, which `cookmem.h` does not include.
+* cookmem::SharedMemPool - Can be used by several threads at the same time.  It has several regions: a cookmem::MemPool with a lock each.  It is in `cookmem_mt.h`, not in `cookmem.h`.
+* cookmem::GeneralMemPool - Can be used by several threads at the same time.  It has a cache for each thread, and slabs for each size class.  It is in `cookmem_mt.h`, not in `cookmem.h`.
 
 ### Memory Contexts
 
@@ -52,8 +53,10 @@ expensive calls to allocate large segments.
 
 * cookmem::SimpleMemContext - Default uses cookmem::MmapArena + cookmem::NoActionMemLogger
 * cookmem::CachedMemContext - Default uses cookmem::CachedArena<cookmem::MmapArena> + cookmem::NoActionMemLogger
-* cookmem::SharedMemContext - Uses cookmem::SharedMemPool, so it can be used by several threads at the same time.  It is in `cookmem/sharedcontext.h`, which `cookmem.h` does not include.
+* cookmem::SharedMemContext - Uses cookmem::SharedMemPool, so it can be used by several threads at the same time.  It is in `cookmem_mt.h`, not in `cookmem.h`.
 * cookmem::SimpleSharedMemContext - The same with its own arena.  Default uses cookmem::MmapArena + cookmem::NoActionMemLogger
+* cookmem::GeneralMemContext - Uses cookmem::GeneralMemPool.  It is the fastest one for several threads, but needs more memory.  It is in `cookmem_mt.h`, not in `cookmem.h`.
+* cookmem::SimpleGeneralMemContext - The same with its own arena.  Default uses cookmem::MmapArena + cookmem::NoActionMemLogger
 
 ### STL Allocator
 

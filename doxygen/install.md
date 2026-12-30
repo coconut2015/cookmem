@@ -2,7 +2,10 @@ Installation {#install}
 ------------
 
 CookMem is a collection of C++ header files, so there are no libraries to
-build or link.  Include `cookmem.h` in your code.
+build or link.  Include `cookmem.h` in your code.  For the memory contexts that
+several threads can share, include `cookmem_mt.h` instead (since CookMem 2.0), which
+has everything.  It needs the C++ thread library: on Linux with an older glibc, the
+program must be linked with `-pthread`, or `Threads::Threads` in CMake.
 
 ### Using CMake
 
@@ -62,7 +65,7 @@ CookMem is the top-level project.  The following options change that:
 
 ### Without CMake
 
-Copy `cookmem.h` and the `cookmem/` directory from `include/` into a
+Copy `cookmem.h`, `cookmem_mt.h` and the `cookmem/` directory from `include/` into a
 suitable include directory.
 
 ### Version
