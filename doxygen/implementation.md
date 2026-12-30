@@ -562,8 +562,11 @@ tcmalloc.  No code of them is used.
 
 **Thread caches.**  Each thread has an array of free blocks for each size class.  An
 allocation takes the last one, and a deallocation adds one, without a lock or an atomic
-operation.  A cache that is often both empty and full gets larger.  Blocks that were
-not needed for some time are given back.
+operation.  A cache that is often both empty and full gets larger: up to 2048 blocks,
+or 256 KB for sizes above 128 bytes, 128 KB above 1 KB, and 16 blocks from 8 KB.  Blocks
+that were not needed for some time are given back.  Without padding and a logger,
+`allocate ()` and `deallocate ()` have a short path for this, and call another function
+for all else.
 
 **Transfer caches.**  When an array is empty or full, up to 128 blocks are exchanged at
 once with an array that all threads share, one for each size class with a lock.  If
@@ -603,8 +606,8 @@ threads.  The list refers to a small object that outlives the pool, so it
 does not matter which one ends first.  After that, the thread can still use the pool, but
 without a cache.
 
-**Errors.**  A free block has two words computed from its address and a random number.
-`deallocate ()` reports a double free if it finds them.  If they were
+**Errors.**  A free block has a word computed from its address and a random number, or two
+on 32-bit platforms.  `deallocate ()` reports a double free if it finds this.  If it was
 overwritten, the bitmap shows the error when the block goes back to its slab.  With
 padding, the exact size is stored at the end of the block.
 
