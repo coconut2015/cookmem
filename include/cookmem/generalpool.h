@@ -105,7 +105,8 @@ public:
             while (info.numBlocks < minBlocks ||
                    (info.numFrames * FRAME_SIZE - info.numBlocks * size) * 16 > info.numFrames * FRAME_SIZE);
             info.cacheCapacity = static_cast<std::uint32_t> (size <= 512 ? 128 : size >= 8192 ? 8 : 65536 / size);
-            info.maxCacheCapacity = static_cast<std::uint32_t> (size <= 256 ? 512 : size >= 8192 ? 16 : 131072 / size);
+            info.maxCacheCapacity = static_cast<std::uint32_t> (size <= 128 ? 2048 : size <= 1024 ? 262144 / size :
+                                                                size >= 8192 ? 16 : 131072 / size);
             for (; index < sizeof (m_table) && getIndexSize (index) <= size; ++index)
             {
                 m_table[index] = static_cast<std::uint8_t> (c);
@@ -366,6 +367,7 @@ public:
     : m_classes (),
       m_frameMap (),
       m_link (nullptr),
+      m_fastLink (this),
       m_cookie (createCookie (this)),
       m_paddingSize (paddingSize),
       m_overhead (paddingSize == 0 ? 0 : paddingSize + sizeof (size_type)),
@@ -405,6 +407,10 @@ public:
             ::new (static_cast<void*> (m_heaps + i)) Heap ();
         }
         m_link = ::new (link) Link (this);
+        if (!LOGGING && m_overhead == 0)
+        {
+            m_fastLink = m_link;
+        }
     }
 
     GeneralMemPool (const GeneralMemPool&) = delete;
@@ -454,15 +460,27 @@ public:
      * @return  the memory region that is at least the request size.
      *          nullptr if the request cannot be satisfied.
      */
-    T*
+    COOKMEM_NOINLINE T*
     allocate (size_type size)
     {
-        const size_type total = size + m_overhead;
-        if (total > MAX_CACHED_SIZE || total < size)
+        // This only does what is needed for most calls.  It is not inlined, since that
+        // is not faster, but adds much code to the program.
+        if (size <= MAX_CACHED_SIZE)
         {
-            return allocateLarge (size, ALLOCATION_ALIGNMENT);
+            const ThreadState& state = getThreadState ();
+            if (state.link == m_fastLink)
+            {
+                Bin& bin = state.cache->bins[m_classes.getClass (size)];
+                // This is also false if the bin is empty.
+                if (bin.count > bin.lowest)
+                {
+                    void* block = bin.slots[--bin.count];
+                    clearMark (block);
+                    return toUser (block);
+                }
+            }
         }
-        return finishAllocation (allocateSmall (m_classes.getClass (total)), size, MEM_ALLOC_SMALL);
+        return allocateAny (size);
     }
 
     /**
@@ -629,7 +647,7 @@ public:
      * @param   size
      *          not needed.  It is only passed to the logger if ptr is nullptr.
      */
-    void
+    COOKMEM_NOINLINE void
     deallocate (T* ptr, size_type size = 0)
     {
         if (ptr == nullptr)
@@ -639,34 +657,21 @@ public:
         }
         const std::uintptr_t entry = m_frameMap.get (ptr);
         const unsigned int tag = getTag (entry);
-        if (tag - 1 >= SizeClasses::COUNT - 1)
-        {
-            deallocateLarge (ptr);
-            return;
-        }
-        if (isMarkedFree (ptr))
-        {
-            reportBadPointer (ptr);
-            return;
-        }
-        COOKMEM_ASSERT (isBlock (ptr, entry));
-        if (LOGGING || m_overhead != 0)
-        {
-            logDeallocation (ptr, checkSize (ptr, entry));
-        }
-        markFree (ptr);
-
         const ThreadState& state = getThreadState ();
-        if (state.link == m_link)
+        if (tag - 1 < SizeClasses::COUNT - 1 &&
+            state.link == m_fastLink)
         {
             Bin& bin = state.cache->bins[tag];
-            if (bin.count != bin.capacity)
+            if (bin.count != bin.capacity &&
+                !isMarkedFree (ptr))
             {
+                COOKMEM_ASSERT (isBlock (ptr, entry));
+                markFree (ptr);
                 bin.slots[bin.count++] = ptr;
                 return;
             }
         }
-        deallocateSlow (ptr, tag);
+        deallocateAny (ptr, entry);
     }
 
     /**
@@ -1060,6 +1065,7 @@ private:
     /** The largest request, which leaves room to round it up. */
     static const size_type      MAX_REQUEST = ~static_cast<size_type> (0) / 4;
     static const size_type      BAD_SIZE = ~static_cast<size_type> (0);
+    static const bool           NEEDS_TWO_MARKS = sizeof (size_type) < 8;
 
     // An entry of the frame map is the address of a Span plus one of these tags, or
     // the size class of a slab.  All frames of a slab have an entry, but only the
@@ -1263,10 +1269,12 @@ private:
         void**          slots;
         std::uint32_t   count;
         std::uint32_t   capacity;
-        /** The smallest count since the last trimming. */
+        /** At most the smallest count since the last trimming. */
         std::uint32_t   lowest;
         /** The number of blocks to get when it is empty. */
         std::uint32_t   numFill;
+        /** A size of 32 bytes makes it faster to find a bin. */
+        char            padding[16 - sizeof (void**)];
     };
 
     struct ThreadCache
@@ -1385,8 +1393,9 @@ private:
 
     // -- marks to detect a double free ---------------------------------------
 
-    // A free block has two words that depend on its address.  On 32-bit platforms,
-    // one word alone could be data of the program by chance.
+    // A free block has a word that depends on its address.  On 32-bit platforms, one
+    // word could be data of the program by chance, so there are two.  With 64 bits, that
+    // is too unlikely to matter.
     //
     // These accesses are volatile.  Compilers can assume that nobody reads an object
     // after its destructor, or before its constructor, and omit the writes before.
@@ -1403,8 +1412,11 @@ private:
     {
         volatile MarkWord* words = static_cast<volatile MarkWord*> (ptr);
         const size_type mark = m_cookie ^ reinterpret_cast<std::uintptr_t> (ptr);
-        words[0] = ~mark;
         words[1] = mark;
+        if (NEEDS_TWO_MARKS)
+        {
+            words[0] = ~mark;
+        }
     }
 
     static void
@@ -1420,7 +1432,8 @@ private:
 #endif
         const volatile MarkWord* words = static_cast<const volatile MarkWord*> (ptr);
         const size_type mark = m_cookie ^ reinterpret_cast<std::uintptr_t> (ptr);
-        return words[1] == mark && words[0] == ~mark;
+        return words[1] == mark &&
+               (!NEEDS_TWO_MARKS || words[0] == ~mark);
     }
 
     // -- sizes and padding ---------------------------------------------------
@@ -1775,19 +1788,40 @@ private:
         return cache;
     }
 
-    void*
-    allocateSmall (unsigned int sizeClass)
+    /** Allocate memory of any size, if allocate () could not just take a block. */
+    COOKMEM_NOINLINE T*
+    allocateAny (size_type size)
     {
-        const ThreadState& state = getThreadState ();
-        if (state.link == m_link)
+        const size_type total = size + m_overhead;
+        if (total > MAX_CACHED_SIZE || total < size)
         {
-            Bin& bin = state.cache->bins[sizeClass];
-            if (bin.count != 0)
-            {
-                return takeFromBin (bin);
-            }
+            return allocateLarge (size, ALLOCATION_ALIGNMENT);
         }
-        return allocateSlow (sizeClass);
+        return finishAllocation (allocateSmall (m_classes.getClass (total)), size, MEM_ALLOC_SMALL);
+    }
+
+    /** Free memory of any size, if deallocate () could not just put it in a bin. */
+    COOKMEM_NOINLINE void
+    deallocateAny (T* ptr, std::uintptr_t entry)
+    {
+        const unsigned int tag = getTag (entry);
+        if (tag - 1 >= SizeClasses::COUNT - 1)
+        {
+            deallocateLarge (ptr);
+            return;
+        }
+        if (isMarkedFree (ptr))
+        {
+            reportBadPointer (ptr);
+            return;
+        }
+        COOKMEM_ASSERT (isBlock (ptr, entry));
+        if (LOGGING || m_overhead != 0)
+        {
+            logDeallocation (ptr, checkSize (ptr, entry));
+        }
+        markFree (ptr);
+        deallocateSmall (ptr, tag);
     }
 
     static void*
@@ -1796,15 +1830,15 @@ private:
         void* block = bin.slots[--bin.count];
         if (bin.count < bin.lowest)
         {
-            bin.lowest = bin.count;
+            // This is a bit too low, so that not each call lowers it again.
+            bin.lowest = bin.count - bin.count / 4;
         }
         clearMark (block);
         return block;
     }
 
-    /** Allocate a block if the bin is empty, or if the cache was not found yet. */
-    COOKMEM_NOINLINE void*
-    allocateSlow (unsigned int sizeClass)
+    void*
+    allocateSmall (unsigned int sizeClass)
     {
         ThreadCache* cache = getCache ();
         if (cache != nullptr)
@@ -1829,9 +1863,9 @@ private:
         return tryAllocateLarge (m_classes[sizeClass].size, ALLOCATION_ALIGNMENT, false);
     }
 
-    /** Free a marked block if the bin is full, or if the cache was not found yet. */
-    COOKMEM_NOINLINE void
-    deallocateSlow (void* block, unsigned int sizeClass)
+    /** Free a marked block. */
+    void
+    deallocateSmall (void* block, unsigned int sizeClass)
     {
         ThreadCache* cache = getCache ();
         if (cache == nullptr)
@@ -3047,6 +3081,8 @@ private:
     const SizeClasses           m_classes;
     FrameMap                    m_frameMap;
     Link*                       m_link;
+    /** The same as m_link, but the address of no Link if each call has more to do. */
+    const void*                 m_fastLink;
     const size_type             m_cookie;
     const std::uint8_t          m_paddingSize;
     /** The padding and the exact size, or 0 without padding. */
