@@ -1552,8 +1552,7 @@ test21 ()
 static int
 test22 ()
 {
-    // With one hardware thread there is only one heap, so the worker would wait.
-    if (sizeof (void*) < 8 || std::thread::hardware_concurrency () == 1)
+    if (sizeof (void*) < 8)
     {
         return 0;
     }

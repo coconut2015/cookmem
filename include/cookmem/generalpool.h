@@ -1084,7 +1084,7 @@ private:
     /** The frames in empty segments that can be kept in any case: 32 MB. */
     static const size_type      MIN_KEPT_FRAMES = 2048;
     /** The largest number of heaps. */
-    static const unsigned int   MAX_HEAPS = 64;
+    static const unsigned int   MAX_HEAPS = 256;
     /** The caches of exited threads that keep their blocks for new threads. */
     static const unsigned int   MAX_PARKED_CACHES = 8;
 
@@ -2772,7 +2772,9 @@ private:
     {
         // This is 0 if the number is not known.
         const unsigned int numCpus = std::thread::hardware_concurrency ();
-        return numCpus == 0 ? 16 : (std::min) (numCpus, +MAX_HEAPS);
+        // With only one heap for each hardware thread, a program with more threads than
+        // that would often wait for a lock.  Many more heaps make large blocks slower.
+        return numCpus == 0 ? 24 : (std::min) (numCpus + (numCpus + 1) / 2, +MAX_HEAPS);
     }
 
     /**
