@@ -3,25 +3,10 @@ Limitations {#limitations}
 
 ### Thread Safety
 
-A memory context is not thread-safe, except for cookmem::SharedMemContext and
-cookmem::GeneralMemContext.  Use each other context from one thread at a time, for
-example one context per thread.
+A memory context is not thread-safe, except for cookmem::GeneralMemContext.  Use each
+other context from one thread at a time, for example one context per thread.
 
-All functions of cookmem::SharedMemContext can be used by several threads at the
-same time, except for the constructor, the destructor, `releaseAll ()` and
-`releaseAllToSystem ()`.  It has these limits:
-
-* `releaseAll ()` makes all pointers invalid, so all other threads must stop using
-  the context first.
-* The visitor function of `forEachAllocation ()` must not read memory that other
-  threads can write or free at that time.
-* Its memory is divided into regions.  An allocation uses the free memory of
-  only one region, unless it would otherwise fail.  So the footprint is larger
-  than that of other contexts.  A lower limit for the number of regions reduces it.
-* An allocation cannot combine the free memory of two regions.
-* It is slower than a context for each thread.
-
-cookmem::GeneralMemContext has other limits:
+cookmem::GeneralMemContext has these limits:
 
 * No other thread may use the context during `releaseAll ()`,
   `releaseAllToSystem ()`, `validate ()`, `forEachAllocation ()` and the
