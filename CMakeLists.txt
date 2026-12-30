@@ -247,15 +247,8 @@ add_executable(test_cachedarena
 add_test(NAME test_cachedarena
 	COMMAND test_cachedarena)
 
-# .. test_sharedcontext
-find_package(Threads REQUIRED)
-add_executable(test_sharedcontext
-	tests/test_sharedcontext.cpp)
-target_link_libraries(test_sharedcontext Threads::Threads)
-add_test(NAME test_sharedcontext
-	COMMAND test_sharedcontext)
-
 # .. test_generalcontext_nomemory
+find_package(Threads REQUIRED)
 add_executable(test_generalcontext_nomemory
 	tests/test_generalcontext_nomemory.cpp)
 target_link_libraries(test_generalcontext_nomemory Threads::Threads)
@@ -526,12 +519,6 @@ find_package(Threads REQUIRED)
 target_link_libraries(example_AllocatorThreadLocal Threads::Threads)
 add_test(NAME example_AllocatorThreadLocal
 	COMMAND example_AllocatorThreadLocal)
-
-add_executable(example_SharedMemContext
-	examples/example_SharedMemContext.cpp)
-target_link_libraries(example_SharedMemContext Threads::Threads)
-add_test(NAME example_SharedMemContext
-	COMMAND example_SharedMemContext)
 
 add_executable(example_GeneralMemContext
 	examples/example_GeneralMemContext.cpp)

@@ -331,21 +331,19 @@ invalid, including those of containers that still use it.
 
 \include example_AllocatorThreadLocal.cpp
 
-\section sharedContext Sharing a Context between Threads
+\section generalContext A General Purpose Context for Several Threads
 
-cookmem::SharedMemContext is a memory context for several threads.  Use it for data
-that does not belong to one thread, such as global data.  Memory allocated by one
-thread can be freed by any other, and `releaseAll ()` or the destructor frees
-everything at once.
-
-If each thread only uses its own memory, a context for each thread is simpler and
-faster.
+cookmem::GeneralMemContext is a memory context for several threads.  Use it for data
+that does not belong to one thread, such as global data, or if threads free memory of
+each other.  It is the counterpart of allocators such as jemalloc: each thread has a
+cache of free blocks, so most calls need no lock.  Memory allocated by one thread can be
+freed by any other, and `releaseAll ()` or the destructor frees everything at once.
 
 Include `cookmem_mt.h` to use it.  `cookmem.h` does not have it, since it needs the
 C++ thread library.  On Linux with an older glibc, the
 program must be linked with `-pthread`.
 
-\include example_SharedMemContext.cpp
+\include example_GeneralMemContext.cpp
 
 It works with cookmem::MemContextProvider and cookmem::MemResource, so STL
 containers of several threads can use one context.  The containers
@@ -354,41 +352,20 @@ themselves still need the usual synchronization.
 It also works with arenas that are not thread-safe, such as cookmem::CachedArena,
 since it locks them.  Then nothing else may use the arena at the same time.
 
-The memory is divided into regions with a lock each, so that threads rarely wait for
-each other.  Regions are only added when threads use the context at the same time.
-The last parameter of the constructor limits their number.  A lower limit saves
-memory, and a higher one can be faster with many threads:
+If each thread only uses its own memory, a context for each thread also works:
 
-    // The default padding, and at most 8 regions.
-    cookmem::SimpleSharedMemContext<> context (cookmem::DEFAULT_PADDING_SIZE, 8);
-
-See \ref impl_shared "Sharing a Context between Threads" for how it works,
-and \ref limitations "Limitations".
-
-\section generalContext A General Purpose Context for Several Threads
-
-cookmem::GeneralMemContext is also a memory context for several threads, for programs
-that allocate a lot in all of them.  It is the counterpart of allocators such as
-jemalloc: each thread has a cache of free blocks, so most calls need no lock.
-
-\include example_GeneralMemContext.cpp
-
-Which context to use for several threads:
-
-| | Context for each thread | cookmem::SharedMemContext | cookmem::GeneralMemContext |
-|---|---|---|---|
-| Memory can be freed by any thread | no | yes | yes |
-| Speed with several threads | fast | slower | fastest for small memory |
-| Free memory that is kept | little | little, for each region | more, in caches and slabs |
-| Something belongs to a thread | the context | nothing | a cache, until the thread exits |
-| Double free after the memory was written | detected | detected | often detected later |
+| | Context for each thread | cookmem::GeneralMemContext |
+|---|---|---|
+| Memory can be freed by any thread | no | yes |
+| Speed with several threads | fast | fastest for small memory |
+| Free memory that is kept | little | more, in caches and slabs |
+| What belongs to a thread | the context | a cache, until the thread exits |
+| Double free after the memory was written | detected | often detected later |
 
 When a thread exits, its cache goes back to the context, and the next new thread uses
 it.  `thread_local` objects can still use the context in their destructors, if it still
 exists then.  The context can be destroyed while threads that used it are running, as
 long as they do not use it anymore.
-
-It is in `cookmem_mt.h` too.
 
 `releaseEmptySegments ()` gives back what is free, for example after a phase of the
 program that needed much memory.  It cannot empty the caches of other threads that are

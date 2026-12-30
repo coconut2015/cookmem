@@ -1604,6 +1604,130 @@ test22 ()
     return 0;
 }
 
+/** An arena that is slow to fail, so that another thread gets a segment then. */
+struct SlowArena : public cookmem::MmapArena
+{
+    std::function<void ()>  onLarge;
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        if (size > 100000000)
+        {
+            onLarge ();
+            return nullptr;
+        }
+        return cookmem::MmapArena::getSegment (size);
+    }
+};
+
+namespace cookmem
+{
+template<>
+struct ArenaTraits<SlowArena>
+{
+    static const unsigned int flags = ARENA_THREAD_SAFE;
+};
+}
+
+/** Requests that fail do not count for the maximum footprint. */
+static int
+test23 ()
+{
+    SlowArena slowArena;
+    cookmem::FootprintArena<SlowArena> arena (slowArena);
+    slowArena.onLarge = [&]
+    {
+        std::size_t size = 100000;
+        void* ptr = arena.getSegment (size);
+        ASSERT_EQ (size, arena.getFootprint ());
+        arena.freeSegment (ptr, size);
+    };
+    std::size_t size = 200000000;
+    ASSERT_EQ ((void*) nullptr, arena.getSegment (size));
+    ASSERT_EQ ((std::size_t) 0, arena.getFootprint ());
+    ASSERT_EQ ((std::size_t) 100000, arena.getMaxFootprint ());
+    return 0;
+}
+
+/** An arena that returns larger segments than requested. */
+struct GenerousArena : public cookmem::MmapArena
+{
+    std::size_t numFreed = 0;
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        size += 1000000;
+        return cookmem::MmapArena::getSegment (size);
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size)
+    {
+        ++numFreed;
+        return cookmem::MmapArena::freeSegment (ptr, size);
+    }
+};
+
+/** The footprint limit holds for larger segments, and for all threads together. */
+static int
+test24 ()
+{
+    // The segment is given back if the larger size exceeds the limit.
+    GenerousArena generousArena;
+    cookmem::FootprintArena<GenerousArena> generous (generousArena);
+    generous.setLimit (500000);
+    std::size_t size = 100000;
+    ASSERT_EQ ((void*) nullptr, generous.getSegment (size));
+    ASSERT_EQ ((std::size_t) 1, generousArena.numFreed);
+    ASSERT_EQ ((std::size_t) 0, generous.getFootprint ());
+    // Nothing stays reserved, or this would exceed the limit.
+    generous.setLimit (1190000);
+    void* ptr = generous.getSegment (size);
+    ASSERT_NE (nullptr, ptr);
+    ASSERT_EQ (true, size >= 1100000);
+    ASSERT_EQ (size, generous.getFootprint ());
+    generous.freeSegment (ptr, size);
+
+    // Threads that get segments at the same time do not exceed it together.
+    cookmem::MmapArena mmapArena;
+    cookmem::FootprintArena<cookmem::MmapArena> arena (mmapArena);
+    const std::size_t SEGMENT = 65536;
+    arena.setLimit (SEGMENT * 10);
+    std::atomic<int> numSegments (0);
+    std::vector<std::thread> threads;
+    std::vector<std::vector<void*>> segments (4);
+    for (std::vector<void*>& mine : segments)
+    {
+        threads.emplace_back ([&]
+        {
+            std::size_t segSize = SEGMENT;
+            while (void* segment = arena.getSegment (segSize))
+            {
+                mine.push_back (segment);
+                ++numSegments;
+            }
+        });
+    }
+    for (std::thread& thread : threads)
+    {
+        thread.join ();
+    }
+    ASSERT_EQ (10, numSegments.load ());
+    ASSERT_EQ (SEGMENT * 10, arena.getFootprint ());
+    ASSERT_EQ (SEGMENT * 10, arena.getMaxFootprint ());
+    for (const std::vector<void*>& mine : segments)
+    {
+        for (void* segment : mine)
+        {
+            arena.freeSegment (segment, SEGMENT);
+        }
+    }
+    ASSERT_EQ ((std::size_t) 0, arena.getFootprint ());
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -1633,6 +1757,8 @@ main (int argc, const char* argv[])
         test20 ();
         test21 ();
         test22 ();
+        test23 ();
+        test24 ();
     }
     catch (const unittest::UnitTestException& e)
     {

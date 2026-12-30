@@ -41,10 +41,9 @@ namespace cookmem
  * Memory allocated by one thread can be used, resized and freed by any other, also
  * after the first one exited.  See GeneralMemPool for how it works.
  *
- * Compared with SharedMemContext, it is much faster for small memory, but keeps more
- * free memory: in the caches of the threads, and in slabs for each size.  A
- * MemContext for each thread needs less memory too, but each can then only be used
- * by its thread.
+ * It keeps more free memory than a MemContext: in the caches of the threads, and in
+ * slabs for each size.  A MemContext for each thread needs less memory, but each can
+ * then only be used by its thread.
  *
  * No other thread may use the context during a call of the destructor,
  * releaseAll (), releaseAllToSystem (), validate () or forEachAllocation ().
