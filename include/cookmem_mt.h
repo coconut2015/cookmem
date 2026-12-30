@@ -16,10 +16,9 @@
 #ifndef COOK_MEM_MT_H
 #define COOK_MEM_MT_H
 
-// cookmem.h, and the memory contexts that several threads can use at the same
-// time.  These are separate, since they need the C++ thread library.
+// cookmem.h, and the memory context that several threads can use at the same
+// time.  It is separate, since it needs the C++ thread library.
 #include "cookmem.h"
-#include "cookmem/sharedcontext.h"
 #include "cookmem/generalcontext.h"
 
 #endif  // COOK_MEM_MT_H

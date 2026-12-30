@@ -35,8 +35,9 @@
 #include "arena.h"
 #include "config.h"
 #include "exception.h"
+#include "footprintarena.h"
 #include "logger.h"
-#include "sharedpool.h"
+#include "sharedlock.h"
 
 // This header is in cookmem_mt.h but not in cookmem.h, so that programs that do not share
 // memory between threads do not need the C++ thread library.

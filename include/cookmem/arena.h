@@ -96,7 +96,7 @@ enum ArenaFlags
     ARENA_RESIZE = 1,
     /**
      * Several threads can call getSegment (), freeSegment () and
-     * resizeSegment () at the same time.  Without this, a SharedMemContext
+     * resizeSegment () at the same time.  Without this, a GeneralMemContext
      * locks the arena.
      */
     ARENA_THREAD_SAFE = 2
