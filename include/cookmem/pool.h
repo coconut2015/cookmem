@@ -159,52 +159,13 @@ T left_bits(T x)
 #endif /* GNUC */
 
 /**
- * The header of memory chunks for pools that are used by one thread at a time.
- *
- * MemPool gets its chunk header as a template parameter, so that a pool of a
- * SharedMemPool can store the owner of a chunk (see SharedChunkHeader).
- */
-struct ChunkHeader
-{
-    /** The bits of m_size that can hold the chunk size or flags. */
-    static const std::size_t    SIZE_MASK = ~static_cast<std::size_t> (0);
-    /** The flags that tell whether a chunk is in use. */
-    static const std::size_t    USED_MASK = 1;
-
-    /** The size of the previous chunk, and its used flag. */
-    std::size_t m_prevFootSize;
-    /** The size of the chunk, and flags. */
-    std::size_t m_size;
-
-    /** Store the owner of a chunk in use.  This header has none. */
-    void
-    setOwner (unsigned int)
-    {
-    }
-
-    /** Get the owner.  This header has none. */
-    unsigned int
-    getOwner () const
-    {
-        return 0;
-    }
-
-    /** Mark the chunk as freed by another thread.  This is not possible. */
-    bool
-    markFreed ()
-    {
-        return false;
-    }
-};
-
-/**
  * A memory allocator.
  *
  * Note that this class only provides the algorithm necessary to deal with
  * small memory chunks.  The actual ability to get memory segment (such
  * as mmap memory pages) is deferred to memory arena.
  */
-template<class Arena, class Logger, class TreeType = PtrRBTree, class T=void, class Header=ChunkHeader>
+template<class Arena, class Logger, class TreeType = PtrRBTree, class T=void>
 class MemPool
 {
 public:
@@ -233,7 +194,7 @@ private:
      * m_prevFootSize is the size of the previous chunk, with BIT_USED set if
      * that chunk is in use.
      */
-    class MemChunk : private Header
+    class MemChunk
     {
     public:
         /**
@@ -244,22 +205,15 @@ private:
         static const size_type  BIT_USED = 1;
         static const size_type  BIT_NOTEXACTSIZE = 2;
 
-        using Header::setOwner;
-        using Header::getOwner;
-        using Header::markFreed;
-
     private:
-        /** The bits of m_size that hold the chunk size. */
-        static const size_type  SIZE_MASK = BIT_MASK & Header::SIZE_MASK;
-
-        using Header::m_prevFootSize;   /* Size of previous chunk (if free).  */
-        using Header::m_size;           /* Size */
+        size_type   m_prevFootSize;     /* Size of previous chunk (if free).  */
+        size_type   m_size;            /* Size */
 
     public:
         inline size_type
         getChunkSize () const
         {
-            return m_size & SIZE_MASK;
+            return m_size & BIT_MASK;
         }
 
         inline size_type
@@ -296,17 +250,6 @@ private:
         isUsed () const
         {
             return m_size & BIT_USED;
-        }
-
-        /**
-         * Check if the chunk is in use and can be freed.  Unlike isUsed (),
-         * this is false if another thread already freed the chunk of a shared
-         * context, and the pool did not collect it yet.
-         */
-        inline bool
-        canFree () const
-        {
-            return (m_size & Header::USED_MASK) == BIT_USED;
         }
 
         inline bool
@@ -617,7 +560,7 @@ private:
     /**
      * The largest memory request size allowed.
      */
-    static const size_type  MAX_REQUEST = (static_cast<size_type>(-static_cast<long>(MIN_CHUNK_SIZE)) << 2) & Header::SIZE_MASK;
+    static const size_type  MAX_REQUEST = (static_cast<size_type>(-static_cast<long>(MIN_CHUNK_SIZE)) << 2);
     /**
      * The largest small request size that can fit into the smallest
      * small memory chunk.
@@ -712,10 +655,6 @@ private:
      */
     const std::uint8_t  m_padding;
     /**
-     * The owner to store in chunks in use, if the chunk header has one.
-     */
-    const unsigned int  m_owner;
-    /**
      * The padding byte.
      */
     char            m_paddingByte;
@@ -730,14 +669,10 @@ public:
      * @param   paddingSize
      *          The number of bytes to pad after each allocation to detect
      *          out of bound access.  0 disables the padding check.
-     * @param   owner
-     *          the owner to store in chunks in use.  It is only used with a
-     *          chunk header that stores it, such as SharedChunkHeader.
      */
     MemPool (Arena&         arena,
              Logger&        logger,
-             std::uint8_t   paddingSize = DEFAULT_PADDING_SIZE,
-             unsigned int   owner = 0)
+             std::uint8_t   paddingSize = DEFAULT_PADDING_SIZE)
     : m_arena (arena),
       m_logger (logger),
       m_footprintLimit (0),
@@ -757,7 +692,6 @@ public:
       m_maxFootprint (0),
       m_storingExactSize (paddingSize != 0),
       m_padding (paddingSize),
-      m_owner (owner),
       m_paddingByte (DEFAULT_PADDING_BYTE)
     {
         if (m_padding > MAX_PADDING_SIZE)
@@ -1201,15 +1135,76 @@ public:
         if (ptr != nullptr)
         {
             MemChunk* chunk = mem2Chunk (ptr);
-            if (!chunk->canFree ())
+            if (!chunk->isUsed())
             {
                 reportError (ptr, MEM_ERROR_DOUBLE_FREE, "potentially freeing an unused pointer", __FILE__, __LINE__);
             }
             COOKMEM_ASSERT (chunk->isValidSize ());
+            size_type chunkSize = chunk->getChunkSize ();
             size_type checkedSize = checkUserSize (chunk);
             checkPadding (chunk, checkedSize);
             m_logger.logDeallocation (ptr, checkedSize);
-            freeUsedChunk (chunk);
+            chunk->clearUsed ();
+
+            bool        prevChunkUsed = chunk->isPrevChunkUsed ();
+            MemChunk*   nextChunk = chunk->getNextChunk (chunkSize);
+            bool        nextChunkUsed = nextChunk->isUsed ();
+
+            MemChunk*   freeChunk;
+
+            // Fast path: when only the previous chunk is free, it may be able
+            // to absorb this chunk without being moved to a different place.
+            // This is common when memory is freed in allocation order.
+            if (!prevChunkUsed &&
+                nextChunkUsed &&
+                growFreeChunkInPlace (chunk->getPrevChunk (), chunkSize))
+            {
+                freeChunk = chunk->getPrevChunk ();
+            }
+            else
+            {
+                freeChunk = chunk;
+                size_type   freeChunkSize = chunkSize;
+
+                if (!prevChunkUsed)
+                {
+                    MemChunk* prevChunk = chunk->getPrevChunk ();
+                    removeChunk (prevChunk);
+                    freeChunk = prevChunk;
+                    freeChunkSize += prevChunk->getChunkSize ();
+                }
+
+                if (!nextChunkUsed)
+                {
+                    freeChunkSize += nextChunk->getChunkSize ();
+                    removeChunk (nextChunk);
+                }
+
+                freeChunk->setFreeChunkSize (freeChunkSize);
+                addChunk (freeChunk);
+            }
+
+            if (isWholeSegment (freeChunk))
+            {
+                // A large allocation that had a segment of its own is returned
+                // to the arena right away, rather than at the next trimming
+                // pass.
+                if (m_immediateReleaseThreshold != 0 &&
+                    chunkSize >= m_immediateReleaseThreshold)
+                {
+                    releaseSegment (freeChunk);
+                }
+                else
+                {
+                    addTrimCandidate (getSegment (freeChunk));
+                }
+            }
+
+            ++m_numFrees;
+            if (m_numFrees >= m_trimEmptySegmentsInterval)
+            {
+                trimEmptySegments ();
+            }
         }
         else
         {
@@ -1557,183 +1552,7 @@ public:
         }
     }
 
-    /**
-     * Release the memory segments that are entirely free now, instead of at the
-     * next trimming pass (see setTrimEmptySegmentsInterval ()).
-     */
-    void
-    releaseEmptySegments ()
-    {
-        trimEmptySegments ();
-    }
-
-    /**
-     * Get the owner stored in a chunk in use.  This needs a chunk header that
-     * stores it, such as SharedChunkHeader.  Any thread can call it.
-     *
-     * @param   ptr
-     *          the user pointer.
-     * @return  the owner.
-     */
-    static unsigned int
-    getOwner (T* ptr)
-    {
-        return mem2Chunk (ptr)->getOwner ();
-    }
-
-    /**
-     * Mark memory as freed without using the pool, after the same checks as
-     * deallocate ().  A thread that is allowed to use the pool then frees it
-     * with deallocateMarked ().  This needs SharedChunkHeader.
-     *
-     * Any thread can call this, and also for memory of another pool that has the
-     * same padding.  The logger is not called.
-     *
-     * @param   ptr
-     *          the memory to be freed.
-     * @throws  Exception
-     *          if an error is detected.  The memory is then not marked.
-     */
-    void
-    markFreed (T* ptr) const
-    {
-        MemChunk* chunk = mem2Chunk (ptr);
-        if (!chunk->canFree ())
-        {
-            throw Exception (MEM_ERROR_DOUBLE_FREE, "potentially freeing an unused pointer", __FILE__, __LINE__);
-        }
-        if (!isPaddingIntact (chunk, getCheckedUserSize (chunk)))
-        {
-            throw Exception (MEM_ERROR_PADDING, "padding byte got modified.", __FILE__, __LINE__);
-        }
-        if (!chunk->markFreed ())
-        {
-            // Another thread was faster.
-            throw Exception (MEM_ERROR_DOUBLE_FREE, "potentially freeing an unused pointer", __FILE__, __LINE__);
-        }
-    }
-
-    /**
-     * Free memory that markFreed () marked.  It was checked then, so it is not
-     * checked again.
-     *
-     * @param   ptr
-     *          the memory to be freed, which belongs to this pool.
-     */
-    void
-    deallocateMarked (T* ptr)
-    {
-        MemChunk* chunk = mem2Chunk (ptr);
-        m_logger.logDeallocation (ptr, chunk->getUserSize ());
-        freeUsedChunk (chunk);
-    }
-
-    /**
-     * Report an error to the logger, which normally throws Exception.  It
-     * is not safe to go on after an error, so if the logger returns, throw
-     * the Exception here.
-     *
-     * @param   ptr
-     *          the user pointer involved, or nullptr.
-     * @param   error
-     *          the error.
-     * @param   message
-     *          a description of the error.
-     * @param   file
-     *          the source file where the error was detected.
-     * @param   line
-     *          the line where the error was detected.
-     */
-#if defined(_MSC_VER)
-#pragma warning(push)
-// The loggers of CookMem always throw, so MSVC finds the throw below
-// unreachable (C4702).  It is needed for loggers that return.
-#pragma warning(disable: 4702)
-#endif
-    void
-    reportError (void* ptr, MemError_et error, const char* message, const char* file, int line)
-    {
-        m_logger.logError (ptr, error, message, file, line);
-        throw Exception (error, message, file, line);
-    }
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-
 private:
-    /**
-     * Free a chunk in use, after it was checked and logged.
-     *
-     * @param   chunk
-     *          the chunk.
-     */
-    void
-    freeUsedChunk (MemChunk* chunk)
-    {
-        size_type chunkSize = chunk->getChunkSize ();
-        chunk->clearUsed ();
-
-        bool        prevChunkUsed = chunk->isPrevChunkUsed ();
-        MemChunk*   nextChunk = chunk->getNextChunk (chunkSize);
-        bool        nextChunkUsed = nextChunk->isUsed ();
-
-        MemChunk*   freeChunk;
-
-        // Fast path: when only the previous chunk is free, it may be able
-        // to absorb this chunk without being moved to a different place.
-        // This is common when memory is freed in allocation order.
-        if (!prevChunkUsed &&
-            nextChunkUsed &&
-            growFreeChunkInPlace (chunk->getPrevChunk (), chunkSize))
-        {
-            freeChunk = chunk->getPrevChunk ();
-        }
-        else
-        {
-            freeChunk = chunk;
-            size_type   freeChunkSize = chunkSize;
-
-            if (!prevChunkUsed)
-            {
-                MemChunk* prevChunk = chunk->getPrevChunk ();
-                removeChunk (prevChunk);
-                freeChunk = prevChunk;
-                freeChunkSize += prevChunk->getChunkSize ();
-            }
-
-            if (!nextChunkUsed)
-            {
-                freeChunkSize += nextChunk->getChunkSize ();
-                removeChunk (nextChunk);
-            }
-
-            freeChunk->setFreeChunkSize (freeChunkSize);
-            addChunk (freeChunk);
-        }
-
-        if (isWholeSegment (freeChunk))
-        {
-            // A large allocation that had a segment of its own is returned
-            // to the arena right away, rather than at the next trimming
-            // pass.
-            if (m_immediateReleaseThreshold != 0 &&
-                chunkSize >= m_immediateReleaseThreshold)
-            {
-                releaseSegment (freeChunk);
-            }
-            else
-            {
-                addTrimCandidate (getSegment (freeChunk));
-            }
-        }
-
-        ++m_numFrees;
-        if (m_numFrees >= m_trimEmptySegmentsInterval)
-        {
-            trimEmptySegments ();
-        }
-    }
-
     /**
      * Release segments that are entirely free.  This is called automatically
      * after every m_trimEmptySegmentsInterval deallocations (see
@@ -2825,7 +2644,6 @@ private:
     setUsed (MemChunk* chunk, size_type userSize)
     {
         chunk->setUsedSize (m_storingExactSize, userSize);
-        chunk->setOwner (m_owner);
 
         // if we are padding, userSize will always be smaller
         // than the chunkSize
@@ -2838,6 +2656,38 @@ private:
             }
         }
     }
+
+    /**
+     * Report an error to the logger, which normally throws Exception.  It
+     * is not safe to go on after an error, so if the logger returns, throw
+     * the Exception here.
+     *
+     * @param   ptr
+     *          the user pointer involved, or nullptr.
+     * @param   error
+     *          the error.
+     * @param   message
+     *          a description of the error.
+     * @param   file
+     *          the source file where the error was detected.
+     * @param   line
+     *          the line where the error was detected.
+     */
+#if defined(_MSC_VER)
+#pragma warning(push)
+// The loggers of CookMem always throw, so MSVC finds the throw below
+// unreachable (C4702).  It is needed for loggers that return.
+#pragma warning(disable: 4702)
+#endif
+    void
+    reportError (void* ptr, MemError_et error, const char* message, const char* file, int line)
+    {
+        m_logger.logError (ptr, error, message, file, line);
+        throw Exception (error, message, file, line);
+    }
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
     /**
      * Check that the byte that stores the user size of a chunk was not
@@ -2886,8 +2736,8 @@ private:
         {
             return;
         }
-#if COOKMEM_DEBUG > 0
         size_type userSize = checkedSize + CHUNK_OVERHEAD;
+#if COOKMEM_DEBUG > 0
         size_type chunkSize = chunk->getChunkSize ();
         COOKMEM_ASSERT (chunkSize > CHUNK_OVERHEAD);
         COOKMEM_ASSERT (userSize < chunkSize);
@@ -2896,33 +2746,14 @@ private:
         COOKMEM_ASSERT (*(((char*)chunk) + chunkSize - 1) == diff);
 #endif  // COOKMEM_DEBUG
 
-        if (!isPaddingIntact (chunk, checkedSize))
-        {
-            reportError (chunk2Mem (chunk), MEM_ERROR_PADDING, "padding byte got modified.", __FILE__, __LINE__);
-        }
-    }
-
-    /**
-     * Check if the padding bytes of a chunk in use were not overwritten.
-     *
-     * @param   chunk
-     *          the chunk.
-     * @param   checkedSize
-     *          the user size of the chunk.
-     * @return  true if they are intact, or if there is no padding.
-     */
-    inline bool
-    isPaddingIntact (const MemChunk* chunk, size_type checkedSize) const
-    {
-        const char* paddingPtr = ((const char*)chunk) + CHUNK_OVERHEAD + checkedSize;
+        char* paddingPtr = ((char*)chunk) + userSize;
         for (std::uint8_t i = 0; i < m_padding; ++i)
         {
             if (paddingPtr[i] != m_paddingByte)
             {
-                return false;
+                reportError (chunk2Mem (chunk), MEM_ERROR_PADDING, "padding byte got modified.", __FILE__, __LINE__);
             }
         }
-        return true;
     }
 
     /**

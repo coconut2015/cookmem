@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 #include <cookmem.h>
-#include <cookmem/sharedpool.h>
+#include <cookmem/footprintarena.h>
+#include <cookmem/sharedlock.h>
 
 #include <atomic>
 #include <chrono>

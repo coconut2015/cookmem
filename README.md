@@ -8,21 +8,25 @@ and allocator written in C++11.  A memory context can free everything at
 once by releasing whole memory segments, instead of freeing each allocation
 individually.
 
+**Version 2.0.0 is in progress.**  CookMem has focused on single-threaded use: each
+context is used by one thread at a time.  2.0.0 adds a general purpose memory context,
+[GeneralMemContext](https://coconut2015.github.io/cookmem/tutorials.html#generalContext),
+that several threads can share.  It fills a gap in the available memory contexts: until
+now there was none for data that does not belong to one thread, such as global data, or
+for memory that one thread allocates and another one frees.  It has thread caches like
+those of jemalloc.  It is on the `master` branch, but not in a release yet.
+
+For memory that only one thread uses, a context for each thread is still a good choice,
+for example in an MPP process.  Such a context needs no locks; only getting
+memory from the system or returning it may synchronize.  See "Who CookMem Is
+For" below.
+
 CookMem is not intended as a drop-in replacement for `malloc` / `free`, unlike
 [nedmalloc](https://www.nedprod.com/programs/portable/nedmalloc/),
 [jemalloc](https://jemalloc.net/) and
 [mimalloc](https://github.com/microsoft/mimalloc), which replace the
-allocator of a whole multithreaded program.  CookMem targets single-threaded
-use: code allocates from a memory context explicitly, and each context is
-used by one thread at a time, for example one context for each thread of an
-MPP process.  Such a context needs no locks; only getting
-memory from the system or returning it may synchronize.  See "Who CookMem Is
-For" below.  For data that does not belong to one thread, such as global data,
-several threads can share a
-[SharedMemContext](https://coconut2015.github.io/cookmem/tutorials.html#sharedContext).
-For many allocations by several threads, a
-[GeneralMemContext](https://coconut2015.github.io/cookmem/tutorials.html#generalContext)
-has thread caches like those of jemalloc.
+allocator of a whole program.  With CookMem, code allocates from a memory context
+explicitly.
 
 CookMem separates the logic for obtaining large memory segments from the
 allocation algorithm, so users can easily create a memory context for their
@@ -36,7 +40,7 @@ Quick Start
 -----------
 
 CookMem is header-only.  Add the `include` directory to your include path and
-include `cookmem.h`, or `cookmem_mt.h` for the contexts that several threads can
+include `cookmem.h`, or `cookmem_mt.h` for the context that several threads can
 share.
 
 ```cpp
@@ -131,7 +135,7 @@ in seconds.
 Who CookMem Is For
 ==================
 
-CookMem helps most in four kinds of programs.
+CookMem helps most in five kinds of programs.
 
 Complex Pointer Graphs
 ----------------------
@@ -187,6 +191,23 @@ when the memory after it is free.
 Modern system allocators also avoid locks with per-thread caches, so measure
 with your own workload; the performance results above compare CookMem
 with dlmalloc.
+
+Memory Shared by Threads
+------------------------
+
+Some memory does not belong to one thread.  From version 2.0.0 on, several threads can
+allocate from the same cookmem::GeneralMemContext, and free memory of each other.  It is
+still a memory context: it can release everything at once, limit its footprint, and list
+what is still allocated.  No other thread may use the context while it releases or lists
+everything, or is destroyed.  Containers and other data that threads share still need
+their usual synchronization.
+
+* Global data that several threads change, such as caches, indexes and lookup tables.
+* Pipelines, where one thread creates a message or task and another one frees it.
+* Thread pools, where any thread can continue the work of another one.
+
+It keeps more free memory than a context for one thread.  See
+[A General Purpose Context for Several Threads](https://coconut2015.github.io/cookmem/tutorials.html#generalContext).
 
 Debugging Where Valgrind Is Impractical
 ---------------------------------------
