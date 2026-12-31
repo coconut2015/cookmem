@@ -395,11 +395,15 @@ these functions.
 Often, less is enough: containers can use cookmem::Allocator or cookmem::MemResource,
 and many C libraries accept functions for allocating and freeing memory.
 
-**Replacing `new` and `delete`** is part of standard C++.  Put these functions in one
-source file of the program:
+**Replacing `new` and `delete`** is part of standard C++.  Add this file,
+`examples/replace_new.cpp`, to the source files of the program.  It has all versions of
+the functions up to C++17, and also works with C++11:
 
-\include example_ReplaceNew.cpp
+\include replace_new.cpp
 
+* Compile the file with the same C++ version as the rest of the program, or a newer one.
+  With C++14 or older, it does not have the versions for C++17.  On Linux, link the
+  program with `-pthread`.
 * Do not destroy the context, and do not call its `releaseAll ()`.
 * On Linux and macOS, shared libraries usually use the functions of the program too.  On
   Windows, each DLL has its own, unless it is replaced there as well.  Memory must then be
@@ -432,7 +436,7 @@ it with CookMem, these points matter.  They were tried on Linux with glibc:
 * **Replace all of the functions:** `malloc`, `free`, `calloc`, `realloc`,
   `aligned_alloc`, `posix_memalign`, `memalign`, `valloc`, `pvalloc` and
   `malloc_usable_size`.  If one is missing, its memory can get to the wrong `free ()`.
-* **Follow the C rules:** align memory to `alignof (std::max_align_t)`, as in the example
+* **Follow the C rules:** align memory to `alignof (std::max_align_t)`, as in the file
   above.  On 32-bit Linux, `reallocate ()` can lose this alignment when it moves memory, so
   allocate, copy and free there instead.  `realloc ()` allocates if the pointer is null.
   In glibc, it frees the memory if the size is 0, but `reallocate ()` does not.  Set

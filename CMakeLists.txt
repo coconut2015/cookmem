@@ -526,6 +526,7 @@ target_link_libraries(example_GeneralMemContext Threads::Threads)
 add_test(NAME example_GeneralMemContext
 	COMMAND example_GeneralMemContext)
 
+# .. test_replace_new, also with C++17 for the functions with an alignment
 # Sanitizers replace new and delete themselves.
 set (COOKMEM_ALL_FLAGS "${CMAKE_CXX_FLAGS}")
 foreach (config ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
@@ -533,11 +534,20 @@ foreach (config ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
 	set (COOKMEM_ALL_FLAGS "${COOKMEM_ALL_FLAGS} ${CMAKE_CXX_FLAGS_${config}}")
 endforeach ()
 if (NOT "${COOKMEM_ALL_FLAGS}" MATCHES "[-/]fsanitize")
-	add_executable(example_ReplaceNew
-		examples/example_ReplaceNew.cpp)
-	target_link_libraries(example_ReplaceNew Threads::Threads)
-	add_test(NAME example_ReplaceNew
-		COMMAND example_ReplaceNew)
+	add_executable(test_replace_new
+		tests/test_replace_new.cpp
+		examples/replace_new.cpp)
+	target_link_libraries(test_replace_new Threads::Threads)
+	add_test(NAME test_replace_new
+		COMMAND test_replace_new)
+
+	add_executable(test_replace_new_17
+		tests/test_replace_new.cpp
+		examples/replace_new.cpp)
+	set_target_properties(test_replace_new_17 PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+	target_link_libraries(test_replace_new_17 Threads::Threads)
+	add_test(NAME test_replace_new_17
+		COMMAND test_replace_new_17)
 endif ()
 
 # -- code coverage -----------------------------------------------------------

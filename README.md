@@ -25,8 +25,8 @@ and "Who CookMem Is For" below.
 `GeneralMemContext` can do the work of `malloc` / `free` for a whole program, since
 several threads can allocate from it and free memory of each other.  CookMem does not
 replace anything by itself: code calls a context, or the program defines `operator new`
-and `operator delete` with a few lines.  Replacing `malloc` / `free` for all code of a
-process is also possible, but takes more work than with
+and `operator delete` by adding one source file.  Replacing `malloc` / `free` for all
+code of a process is also possible, but takes more work than with
 [jemalloc](https://jemalloc.net/) or [mimalloc](https://github.com/microsoft/mimalloc),
 which are made for it.  See
 [Replacing new and malloc](https://coconut2015.github.io/cookmem/tutorials.html#replaceNew).
