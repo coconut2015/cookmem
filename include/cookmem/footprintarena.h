@@ -22,6 +22,7 @@
 #include <type_traits>
 
 #include "arena.h"
+#include "sharedlock.h"
 
 namespace cookmem
 {
@@ -35,6 +36,12 @@ struct NoMutex
 
     void
     unlock () { }
+
+    bool
+    lockForFork () { return true; }
+
+    void
+    unlockAfterFork (bool) { }
 };
 
 /**
@@ -46,7 +53,7 @@ template<class Arena>
 class FootprintArena
 {
     typedef typename std::conditional<(ArenaTraits<Arena>::flags & ARENA_THREAD_SAFE) != 0,
-                                      NoMutex, std::mutex>::type    Mutex;
+                                      NoMutex, OwnedLock>::type    Mutex;
     typedef std::lock_guard<Mutex>  Lock;
 
 public:
@@ -154,6 +161,21 @@ public:
         const std::size_t footprint = getFootprint ();
         const std::size_t maxFootprint = m_maxFootprint.load (std::memory_order_relaxed);
         return footprint > maxFootprint ? footprint : maxFootprint;
+    }
+
+    /** Get the lock before fork ().  See ForkHandler. */
+    bool
+    lockForFork () { return m_mutex.lockForFork (); }
+
+    void
+    unlockAfterFork (bool isChild)
+    {
+        if (isChild)
+        {
+            // The child process has no threads that are asking the arena for memory.
+            m_reserved.store (getFootprint (), std::memory_order_relaxed);
+        }
+        m_mutex.unlockAfterFork (isChild);
     }
 
 private:

@@ -543,6 +543,14 @@ threads.  The list refers to a small object that outlives the pool, so it
 does not matter which one ends first.  After that, the thread can still use the pool, but
 without a cache.
 
+**`fork ()`.**  A child process only has the thread that called `fork ()`, so a lock of
+another thread would stay locked there.  `pthread_atfork ()` therefore gets all locks of
+all pools before `fork ()`, and releases them in both processes after it.  A thread can
+have a lock of one pool while it waits for one of another pool.  If a lock is not free for
+about 10 ms, all are released, and the next try starts with this pool.  In the child
+process, the caches of the other threads are emptied and kept for new threads.  Their
+blocks are not used again, since a thread could have been changing its cache.
+
 **Errors.**  A free block has a word computed from its address and a random number, or two
 on 32-bit platforms.  `deallocate ()` reports a double free if it finds this.  If it was
 overwritten, the bitmap shows the error when the block goes back to its slab.  With

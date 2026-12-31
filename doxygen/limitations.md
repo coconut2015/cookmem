@@ -28,8 +28,25 @@ cookmem::GeneralMemContext has these limits:
   threads then wait for each other.
 * Its own tables come from `malloc ()`, not from the arena, and do not count for the
   footprint.
-* After `fork ()` in a process with several threads, the child process must not use the
-  context.  Another thread may have held one of its locks, which then stays locked.
+* On Linux and macOS, a child process can use the context after `fork ()`.  POSIX does not
+  promise this for a process with several threads, since the context calls `malloc ()`.
+  Free memory in the caches of the other threads stays unused in the child process until
+  `releaseAll ()`, and memory that they were just allocating or freeing can stay unused
+  for good.  `forEachAllocation ()` counts this memory as allocated, and with padding it
+  can throw an exception for it.
+* `fork ()` waits until visitors of a context in other threads end.  A visitor can only call
+  `fork ()` itself if no other thread uses a context.  Signal handlers, and functions of
+  the arena and the logger, must not call it.
+* Create the first context before other threads can call `fork ()`.  A function that was
+  registered with `pthread_atfork ()` before that must not use a context.
+* A function registered with `pthread_atfork ()` can get a lock before `fork ()`.  If
+  threads hold this lock while they create, use or destroy a context, register the
+  function after creating the first context.  If the arena or the logger uses the lock,
+  register it before that.  Otherwise `fork ()` can hang.
+* An arena with locks of its own must handle `fork ()` itself, and so must a logger that
+  uses a lock in its constructor or destructor.
+* With an arena whose memory stays shared after `fork ()`, such as an `MmapArena` with
+  `MAP_SHARED`, only one of the processes can use the context after that.
 * On 64-bit platforms, a custom arena must return segments with addresses of at most 48
   bits, without counting the tag in the highest byte.  Others are not used.
 

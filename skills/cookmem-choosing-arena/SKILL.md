@@ -162,7 +162,6 @@ cookmem::SimpleGeneralMemContext<> context;     // used by all threads
 - For memory of one thread only, `CachedMemContext` needs less memory, and is about as
   fast or faster for large blocks and growing buffers.  `GeneralMemContext` is much
   faster for many small and mixed sizes.  Measure if speed matters.
-- After `fork ()` in a process with several threads, the child must not use it.
 - It can also replace `new` and `delete` in a whole program.  Then never destroy the
   context, since static objects still free memory after `main ()`.  See "Replacing new
   and malloc" in the tutorials of CookMem.

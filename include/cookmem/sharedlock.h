@@ -18,12 +18,42 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
+#include <new>
 #include <thread>
 
 namespace cookmem
 {
 
 /// @cond INTERNAL
+/**
+ * Internal use.  Try to get a lock for about 10 ms, before fork ().  See ForkHandler.
+ *
+ * @param   tryLock
+ *          called as tryLock (), and returns whether it got the lock.
+ */
+template<class TryLock>
+inline bool
+tryLockForFork (TryLock tryLock)
+{
+    for (unsigned int i = 0; i < 1100; ++i)
+    {
+        if (tryLock ())
+        {
+            return true;
+        }
+        if (i < 1000)
+        {
+            std::this_thread::yield ();
+        }
+        else
+        {
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
+        }
+    }
+    return false;
+}
+
 /**
  * Internal use.  A lock for data that is only used for a short time.
  *
@@ -32,7 +62,7 @@ namespace cookmem
 class SharedLock
 {
 public:
-    SharedLock ()
+    constexpr SharedLock ()
     : m_locked (false)
     {
     }
@@ -69,8 +99,100 @@ public:
     void
     unlock () { m_locked.store (false, std::memory_order_seq_cst); }
 
+    bool
+    lockForFork () { return tryLockForFork ([this] { return tryLock (); }); }
+
+    void
+    unlockAfterFork (bool) { unlock (); }
+
 private:
     std::atomic<bool>   m_locked;
+};
+
+/**
+ * Internal use.  A mutex that can stay locked while a function of the user runs.  If this
+ * function calls fork (), the thread already has the mutex, and keeps it.
+ */
+class OwnedLock
+{
+public:
+    OwnedLock ()
+    : m_mutex (),
+      m_owner (std::thread::id ()),
+      m_isForkWaiting (false),
+      m_isOwnedByFork (false)
+    {
+    }
+
+    OwnedLock (const OwnedLock&) = delete;
+    OwnedLock& operator= (const OwnedLock&) = delete;
+
+    void
+    lock ()
+    {
+        // A thread that locks it again and again would leave no time for fork ().  This
+        // ends after about 10 ms, so the thread can already have other locks.
+        while (m_isForkWaiting.load (std::memory_order_relaxed))
+        {
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
+        }
+        m_mutex.lock ();
+        m_owner.store (std::this_thread::get_id (), std::memory_order_relaxed);
+    }
+
+    void
+    unlock ()
+    {
+        m_owner.store (std::thread::id (), std::memory_order_relaxed);
+        m_mutex.unlock ();
+    }
+
+    bool
+    lockForFork ()
+    {
+        // No other thread can store the id of this one.
+        if (m_owner.load (std::memory_order_relaxed) == std::this_thread::get_id ())
+        {
+            return true;
+        }
+        m_isForkWaiting.store (true, std::memory_order_relaxed);
+        const bool isLocked = tryLockForFork ([this] { return m_mutex.try_lock (); });
+        m_isForkWaiting.store (false, std::memory_order_relaxed);
+        if (isLocked)
+        {
+            m_isOwnedByFork = true;
+        }
+        return isLocked;
+    }
+
+    void
+    unlockAfterFork (bool isChild)
+    {
+        const bool isOwnedByFork = m_isOwnedByFork;
+        m_isOwnedByFork = false;
+        if (isChild)
+        {
+            // Threads that wait for it do not exist here.  Unlocking it could give it to
+            // one of them, so this replaces it.
+            new (&m_mutex) std::mutex ();
+            if (!isOwnedByFork)
+            {
+                // The function that called fork () still needs it.
+                m_mutex.lock ();
+            }
+        }
+        else if (isOwnedByFork)
+        {
+            m_mutex.unlock ();
+        }
+    }
+
+private:
+    std::mutex                      m_mutex;
+    std::atomic<std::thread::id>    m_owner;
+    std::atomic<bool>               m_isForkWaiting;
+    /** Only used by the thread that has the lock. */
+    bool                            m_isOwnedByFork;
 };
 
 /// @endcond

@@ -409,8 +409,8 @@ the functions up to C++17, and also works with C++11:
   Windows, each DLL has its own, unless it is replaced there as well.  Memory must then be
   freed by the module that allocated it.
 * Leave them out of builds with a sanitizer, which replaces these functions itself.
-* After `fork ()` in a program with several threads, the child process can hang if it
-  allocates or frees memory before it calls `exec ()`.  See \ref limitations "Limitations".
+* On Linux and macOS, a child process can use `new` and `delete` after `fork ()`, also if
+  the program has several threads.  See \ref limitations "Limitations" for the details.
 
 **Replacing `malloc` and `free`** affects all code of the process, including the C
 library.  How to do it depends on the system:
@@ -444,6 +444,3 @@ it with CookMem, these points matter.  They were tried on Linux with glibc:
   must not leave these functions, so declare them `noexcept`.  Creating the context can
   throw `std::bad_alloc`: catch it, and treat it as a failed allocation.
 * **Use cookmem::MmapArena**, since cookmem::MallocArena calls `malloc`.
-* **`fork ()`** has the same problem as above.  POSIX only allows async-signal-safe
-  functions in the child process then, so not even `malloc`, but some programs rely on
-  the `malloc` of glibc working there.

@@ -36,6 +36,7 @@
 #include "config.h"
 #include "exception.h"
 #include "footprintarena.h"
+#include "forkhandler.h"
 #include "logger.h"
 #include "sharedlock.h"
 
@@ -383,7 +384,8 @@ public:
       m_numEmptyFrames (0),
       m_caches (nullptr),
       m_parkedCaches (nullptr),
-      m_numParkedCaches (0)
+      m_numParkedCaches (0),
+      m_forkHandler (this, lockForFork, unlockAfterFork)
     {
         if (paddingSize > MAX_PADDING_SIZE)
         {
@@ -394,6 +396,7 @@ public:
         {
             m_centers[c].capacity = getTransferCapacity (c);
         }
+        ForkHandler::initialize ();
         // Not with new, since a program can replace it with one that uses this pool.
         void* link = std::malloc (sizeof (Link));
         m_heaps = static_cast<Heap*> (std::malloc (m_maxHeaps * sizeof (Heap)));
@@ -412,6 +415,7 @@ public:
         {
             m_fastLink = m_link;
         }
+        m_forkHandler.add ();
     }
 
     GeneralMemPool (const GeneralMemPool&) = delete;
@@ -426,10 +430,13 @@ public:
         {
             // A thread that exits now either finishes with its cache first, or
             // does not find the pool anymore.
-            std::lock_guard<std::mutex> lock (m_link->mutex);
+            std::lock_guard<OwnedLock> lock (m_link->mutex);
             m_link->pool.store (nullptr, std::memory_order_release);
         }
         releaseSegments ();
+        // Only now, since fork () waits until the lock above, the logger and the arena are
+        // not in use.  Other pools in the child process can need them.
+        m_forkHandler.remove ();
         while (m_caches != nullptr)
         {
             ThreadCache* cache = m_caches;
@@ -718,7 +725,7 @@ public:
     releaseAll ()
     {
         // A thread that does not use the pool can still exit.
-        std::lock_guard<std::mutex> lock (m_link->mutex);
+        std::lock_guard<OwnedLock> lock (m_link->mutex);
         for (ThreadCache* cache = m_caches; cache != nullptr; cache = cache->next)
         {
             for (unsigned int c = 1; c < SizeClasses::COUNT; ++c)
@@ -766,7 +773,7 @@ public:
             flushCache (*cache);
         }
         {
-            std::lock_guard<std::mutex> lock (m_link->mutex);
+            std::lock_guard<OwnedLock> lock (m_link->mutex);
             for (cache = m_parkedCaches; cache != nullptr; cache = cache->nextParked)
             {
                 flushCache (*cache);
@@ -802,7 +809,7 @@ public:
     void
     validate ()
     {
-        std::lock_guard<std::mutex> lock (m_link->mutex);
+        std::lock_guard<OwnedLock> lock (m_link->mutex);
         flushAllCaches ();
         size_type numUsableSlabs = 0;
         size_type numAllFrames = 0;
@@ -946,7 +953,7 @@ public:
     size_type
     forEachAllocation (Visitor visitor)
     {
-        std::lock_guard<std::mutex> lock (m_link->mutex);
+        std::lock_guard<OwnedLock> lock (m_link->mutex);
         // What is left in the slabs as used is in use then.
         flushAllCaches ();
         size_type count = 0;
@@ -1004,7 +1011,7 @@ public:
     void
     forEachLogger (Visitor visitor)
     {
-        std::lock_guard<std::mutex> lock (m_logMutex);
+        std::lock_guard<OwnedLock> lock (m_logMutex);
         visitor (m_logger);
     }
 
@@ -1045,7 +1052,7 @@ public:
     unsigned int
     getNumThreadCaches () const
     {
-        std::lock_guard<std::mutex> lock (m_link->mutex);
+        std::lock_guard<OwnedLock> lock (m_link->mutex);
         unsigned int count = 0;
         for (ThreadCache* cache = m_caches; cache != nullptr; cache = cache->next)
         {
@@ -1296,7 +1303,7 @@ private:
     {
         std::atomic<size_type>  numUsers;
         /** Protects the lists of caches in the pool, and changes of the pointer to it. */
-        std::mutex              mutex;
+        OwnedLock               mutex;
         /** nullptr once the destructor of the pool has started. */
         std::atomic<GeneralMemPool*>    pool;
 
@@ -1530,7 +1537,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<std::mutex> lock (m_logMutex);
+            std::lock_guard<OwnedLock> lock (m_logMutex);
             m_logger.logAllocation (ptr, size, ptr == nullptr ? MEM_ALLOC_BIG : type);
         }
     }
@@ -1540,7 +1547,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<std::mutex> lock (m_logMutex);
+            std::lock_guard<OwnedLock> lock (m_logMutex);
             m_logger.logDeallocation (ptr, size);
         }
     }
@@ -1550,7 +1557,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<std::mutex> lock (m_logMutex);
+            std::lock_guard<OwnedLock> lock (m_logMutex);
             m_logger.logReallocation (ptr, oldSize, newSize);
         }
     }
@@ -1560,7 +1567,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<std::mutex> lock (m_logMutex);
+            std::lock_guard<OwnedLock> lock (m_logMutex);
             m_logger.logTrimEmptySegments ();
         }
     }
@@ -1570,7 +1577,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<std::mutex> lock (m_logMutex);
+            std::lock_guard<OwnedLock> lock (m_logMutex);
             m_logger.logGetSegment (ptr, size);
         }
     }
@@ -1580,7 +1587,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<std::mutex> lock (m_logMutex);
+            std::lock_guard<OwnedLock> lock (m_logMutex);
             m_logger.logFreeSegment (ptr, size);
         }
     }
@@ -1589,7 +1596,7 @@ private:
     void
     reportError (void* ptr, MemError_et error, const char* message, const char* file, int line)
     {
-        std::lock_guard<std::mutex> lock (m_logMutex);
+        std::lock_guard<OwnedLock> lock (m_logMutex);
         m_logger.logError (ptr, error, message, file, line);
         throw Exception (error, message, file, line);
     }
@@ -1617,6 +1624,109 @@ private:
             reportBadPointer (ptr);
         }
         return entry;
+    }
+
+    // -- fork ().  See ForkHandler. -------------------------------------------
+
+    /** Get a lock for data that is only used for a short time, in the order of use. */
+    SharedLock&
+    getSharedLock (unsigned int index)
+    {
+        const unsigned int numCenters = SizeClasses::COUNT - 1;
+        return index < numCenters ? m_centers[index + 1].transferLock :
+               index < 2 * numCenters ? m_centers[index - numCenters + 1].slabLock :
+               m_heaps[index - 2 * numCenters].lock;
+    }
+
+    // Other threads can start to use more heaps, so this has the locks of all.
+    unsigned int
+    getNumSharedLocks () const { return 2 * (SizeClasses::COUNT - 1) + m_maxHeaps; }
+
+    static bool
+    lockForFork (void* ptr)
+    {
+        GeneralMemPool& pool = *static_cast<GeneralMemPool*> (ptr);
+        if (!pool.m_link->mutex.lockForFork ())
+        {
+            return false;
+        }
+        unsigned int count = 0;
+        while (count < pool.getNumSharedLocks () &&
+               pool.getSharedLock (count).lockForFork ())
+        {
+            ++count;
+        }
+        if (count == pool.getNumSharedLocks () &&
+            pool.m_arena.lockForFork ())
+        {
+            if (pool.m_logMutex.lockForFork ())
+            {
+                return true;
+            }
+            pool.m_arena.unlockAfterFork (false);
+        }
+        while (count != 0)
+        {
+            pool.getSharedLock (--count).unlockAfterFork (false);
+        }
+        pool.m_link->mutex.unlockAfterFork (false);
+        return false;
+    }
+
+    static void
+    unlockAfterFork (void* ptr, bool isChild)
+    {
+        GeneralMemPool& pool = *static_cast<GeneralMemPool*> (ptr);
+        if (isChild)
+        {
+            pool.parkLostCaches ();
+        }
+        pool.m_logMutex.unlockAfterFork (isChild);
+        pool.m_arena.unlockAfterFork (isChild);
+        for (unsigned int i = pool.getNumSharedLocks (); i != 0; --i)
+        {
+            pool.getSharedLock (i - 1).unlockAfterFork (isChild);
+        }
+        pool.m_link->mutex.unlockAfterFork (isChild);
+    }
+
+    /**
+     * Keep the caches of threads that do not exist in a child process for new threads.
+     *
+     * Their threads can have been changing them, so the blocks in them are not used
+     * again.
+     */
+    void
+    parkLostCaches ()
+    {
+        const ThreadCache* used = nullptr;
+        for (const ThreadEntry* entry = getThreadState ().entries; entry != nullptr; entry = entry->next)
+        {
+            if (entry->link == m_link)
+            {
+                used = entry->cache;
+            }
+        }
+        for (ThreadCache* cache = m_caches; cache != nullptr; cache = cache->next)
+        {
+            const ThreadCache* parked = m_parkedCaches;
+            while (parked != nullptr && parked != cache)
+            {
+                parked = parked->nextParked;
+            }
+            if (cache == used || parked != nullptr)
+            {
+                continue;
+            }
+            for (unsigned int c = 1; c < SizeClasses::COUNT; ++c)
+            {
+                cache->bins[c].count = 0;
+                cache->bins[c].lowest = 0;
+            }
+            cache->nextParked = m_parkedCaches;
+            m_parkedCaches = cache;
+            ++m_numParkedCaches;
+        }
     }
 
     // -- thread caches -------------------------------------------------------
@@ -1675,7 +1785,7 @@ private:
         static thread_local ThreadExit threadExit = { &state };
         (void) threadExit;
 
-        std::lock_guard<std::mutex> lock (m_link->mutex);
+        std::lock_guard<OwnedLock> lock (m_link->mutex);
         entry->cache = m_parkedCaches;
         if (entry->cache != nullptr)
         {
@@ -1729,8 +1839,11 @@ private:
     static void
     releaseEntry (ThreadEntry* entry)
     {
+        // The lock of a pool that was destroyed is not needed, and after fork () it can
+        // stay locked.
+        if (entry->link->pool.load (std::memory_order_acquire) != nullptr)
         {
-            std::lock_guard<std::mutex> lock (entry->link->mutex);
+            std::lock_guard<OwnedLock> lock (entry->link->mutex);
             GeneralMemPool* pool = entry->link->pool.load (std::memory_order_relaxed);
             if (pool != nullptr)
             {
@@ -3096,7 +3209,7 @@ private:
 
     PoolArena                   m_arena;
     Logger                      m_logger;
-    mutable std::mutex          m_logMutex;
+    mutable OwnedLock           m_logMutex;
 
     std::atomic<unsigned int>   m_numHeaps;
     const unsigned int          m_maxHeaps;
@@ -3109,6 +3222,8 @@ private:
     ThreadCache*                m_caches;
     ThreadCache*                m_parkedCaches;
     unsigned int                m_numParkedCaches;
+
+    ForkHandler                 m_forkHandler;
 };
 
 #undef COOKMEM_NOINLINE
