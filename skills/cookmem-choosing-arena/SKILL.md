@@ -11,8 +11,10 @@ context no longer needs them.
 
 ## Choose by what the program needs
 
-Where the memory must come from decides first.  Otherwise, use the first row
-that applies:
+If several threads allocate from the same context at the same time, or free memory of each
+other, use a `GeneralMemContext`: see "Threads" below.  It works with any arena.  For a
+context that one thread uses at a time, where the memory must come from decides first.
+Then use the first row that applies:
 
 | Need | Use |
 |---|---|
@@ -70,8 +72,8 @@ Also check these when there is a limit:
 - `reallocate ()` can need the old and the new block at the same time, so a
   growing buffer may reach only about half of the limit.  With the default
   `MmapArena` on Linux, memory that already has 256 KB or more and a segment of
-  its own can usually grow without a copy.  Then only the size added to the
-  segment must fit.
+  its own can usually grow without a copy (4 MB in a `GeneralMemContext`).  Then only
+  the size added to the segment must fit.
 
 If the program needs both the cache and a limit, also limit the cache.  The
 total is then about the limits of all contexts that share the arena, plus
@@ -157,7 +159,13 @@ cookmem::SimpleGeneralMemContext<> context;     // used by all threads
   threads rarely allocate at the same time, a `SimpleMemContext` with a mutex around
   every call, also for freeing, uses the memory better.
 - Do not give it a logger for normal use, since every call then locks it.
-- Do not use it for one thread only.  `CachedMemContext` needs less memory.
+- For memory of one thread only, `CachedMemContext` needs less memory, and is about as
+  fast or faster for large blocks and growing buffers.  `GeneralMemContext` is much
+  faster for many small and mixed sizes.  Measure if speed matters.
+- After `fork ()` in a process with several threads, the child must not use it.
+- It can also replace `new` and `delete` in a whole program.  Then never destroy the
+  context, since static objects still free memory after `main ()`.  See "Replacing new
+  and malloc" in the tutorials of CookMem.
 
 ## STL containers
 

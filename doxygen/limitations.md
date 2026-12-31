@@ -28,6 +28,10 @@ cookmem::GeneralMemContext has these limits:
   threads then wait for each other.
 * Its own tables come from `malloc ()`, not from the arena, and do not count for the
   footprint.
+* After `fork ()` in a process with several threads, the child process must not use the
+  context.  Another thread may have held one of its locks, which then stays locked.
+* On 64-bit platforms, a custom arena must return segments with addresses of at most 48
+  bits, without counting the tag in the highest byte.  Others are not used.
 
 ### Alignment
 
@@ -46,7 +50,9 @@ request by the alignment plus the minimum chunk size (32 bytes on 64-bit
 platforms and 16 bytes on 32-bit platforms), then returns the unused memory
 before and after the result to the pool.  A large alignment therefore needs that
 much free space, and may fail under a footprint limit that a normal allocation
-of the same size would fit in.
+of the same size would fit in.  cookmem::GeneralMemContext needs no extra space to find
+the address if the alignment is at most 16 KB, but it rounds the size up, at least to a
+multiple of the alignment.
 
 cookmem::Allocator uses `allocateAligned ()` automatically for types that
 require a larger alignment, such as types declared with `alignas(64)`, and
@@ -89,4 +95,5 @@ everything.
 * Padding bytes only detect writes just past the end of an allocation, and
   only when the allocation is deallocated or resized explicitly.
 * Passing a pointer that was not allocated by the memory context to
-  `deallocate` is not detected and is undefined behavior.
+  `deallocate` is undefined behavior.  Only cookmem::GeneralMemContext usually reports
+  it, if the pointer is not in one of its segments.

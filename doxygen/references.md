@@ -7,7 +7,9 @@ References {#references}
 
 Memory arena classes are used to obtain large memory segments. A memory arena
 can be shared by multiple memory contexts, except that cookmem::FixedArena has
-only one segment, so only one context can have memory from it at a time.
+only one segment, so only one context can have memory from it at a time.  If the
+contexts are used by different threads, the arena must be thread-safe, as
+cookmem::MmapArena and cookmem::MallocArena are.
 
 These classes implement the cookmem::MemArena interface without explicitly
 inheriting from it. This avoids the overhead of virtual function calls and
@@ -41,7 +43,7 @@ segments obtained from memory arenas.
 
 Memory context classes contain the API that users call to allocate and
 deallocate memory. They use the backend cookmem::MemArena,
-cookmem::MemLogger and cookmem::MemPool to do the actual work.
+cookmem::MemLogger and a memory pool to do the actual work.
 
 The backend components can be mixed and matched to create a suitable memory
 context.
@@ -58,13 +60,14 @@ expensive calls to allocate large segments.
 ### STL Allocator
 
 There is one STL allocator implementation, cookmem::Allocator. It depends
-on a memory context provider to provide the cookmem::MemContext instance.
+on a memory context provider to provide the memory context, which can also be a
+cookmem::GeneralMemContext.
 
 * cookmem::Allocator
 
 There are two memory context providers.
 
-* cookmem::MemContextProvider - caller owned memory context
+* cookmem::MemContextProvider - caller owned memory context, also one that several threads share
 * cookmem::TLSContextProvider - thread-local storage memory context
 
 The scoped context helper temporarily overrides the context used by

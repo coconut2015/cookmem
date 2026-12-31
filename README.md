@@ -22,20 +22,24 @@ memory from the system or returning it may synchronize.  It also needs less extr
 memory than `GeneralMemContext`, which is faster for small memory.  See "Performance"
 and "Who CookMem Is For" below.
 
-CookMem is not intended as a drop-in replacement for `malloc` / `free`, unlike
-[nedmalloc](https://www.nedprod.com/programs/portable/nedmalloc/),
-[jemalloc](https://jemalloc.net/) and
-[mimalloc](https://github.com/microsoft/mimalloc), which replace the
-allocator of a whole program.  With CookMem, code allocates from a memory context
-explicitly.
+`GeneralMemContext` can do the work of `malloc` / `free` for a whole program, since
+several threads can allocate from it and free memory of each other.  CookMem does not
+replace anything by itself: code calls a context, or the program defines `operator new`
+and `operator delete` by adding one source file.  Replacing `malloc` / `free` for all
+code of a process is also possible, but takes more work than with
+[jemalloc](https://jemalloc.net/) or [mimalloc](https://github.com/microsoft/mimalloc),
+which are made for it.  See
+[Replacing new and malloc](https://coconut2015.github.io/cookmem/tutorials.html#replaceNew).
 
 CookMem separates the logic for obtaining large memory segments from the
 allocation algorithm, so users can easily create a memory context for their
 specific needs.
 
-The algorithms and some code used here are based on [dlmalloc](http://gee.cs.oswego.edu/dl/html/malloc.html).
+The algorithms and some code of the contexts for one thread are based on
+[dlmalloc](http://gee.cs.oswego.edu/dl/html/malloc.html).
 CookMem rewrites the logic of dlmalloc in C++ and keeps some of its key
-calculations, because there is no need to reinvent the wheel.
+calculations, because there is no need to reinvent the wheel.  `GeneralMemContext` has a
+design like that of jemalloc instead.
 
 Quick Start
 -----------
@@ -242,8 +246,8 @@ cookmem::CachedMemContext caches are not counted toward the limit.
   database operators with a memory budget.
 
 The limit applies only to memory allocated through the context.  Code that
-calls `malloc` or `new` directly bypasses it, so this is not process
-isolation.  See
+calls `malloc` or `new` directly bypasses it, unless they were replaced, so this is not
+process isolation.  See
 [Restricting Memory Usage](https://coconut2015.github.io/cookmem/tutorials.html#footprint).
 
 Other Uses

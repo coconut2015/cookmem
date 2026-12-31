@@ -4,8 +4,9 @@ Guidance for Claude Code when working in this repository.
 
 ## Project
 
-CookMem is a header-only C++11 memory context and allocator based on
-dlmalloc.  All library code is in `include/` (`cookmem.h` includes
+CookMem is a header-only C++11 memory context and allocator.  The contexts for one
+thread are based on dlmalloc, and `GeneralMemContext` has a design like jemalloc.
+All library code is in `include/` (`cookmem.h` includes
 everything under `include/cookmem/`, except `generalpool.h`, `generalcontext.h`,
 `footprintarena.h` and `sharedlock.h`, which need the C++ thread library.
 `cookmem_mt.h` includes these too).  See

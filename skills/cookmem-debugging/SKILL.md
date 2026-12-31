@@ -1,6 +1,6 @@
 ---
 name: cookmem-debugging
-description: Use when debugging or reviewing C++ code that uses CookMem (cookmem.h, MemContext, CachedMemContext, SimpleMemContext, cookmem::Allocator, MemResource, TLSContextScope), such as crashes, garbage or changed data, use after free, cookmem::Exception, double free, leaks, growing memory or allocations that return nullptr. Always checks for pointers into a nested context that was released before their data was copied to the parent context.
+description: Use when debugging or reviewing C++ code that uses CookMem (cookmem.h, cookmem_mt.h, MemContext, CachedMemContext, SimpleMemContext, GeneralMemContext, cookmem::Allocator, MemResource, TLSContextScope), such as crashes, garbage or changed data, use after free, cookmem::Exception, double free, leaks, growing memory or allocations that return nullptr. Always checks for pointers into a nested context that was released before their data was copied to the parent context.
 ---
 
 # Debugging code that uses CookMem
@@ -167,6 +167,9 @@ Build with `-fsanitize=address -g` (GCC, Clang) or `/fsanitize=address /Zi`
 memory.  Valgrind works with this arena too.  It misses writes just past the
 end of an allocation, so use padding for those, and it can miss errors with
 `allocateAligned ()`.  It is slow, and only for debugging.
+In a `GeneralMemContext`, this arena mostly finds uses after `releaseAll ()` or the end
+of the context, since freed blocks below 4 MB usually stay in caches and segments.  If the
+code can run on one thread, use `MyContext` there for the test.
 
 `cookmem::Allocator<T>` uses `CachedMemContext<>` by default, so allocators
 then need `cookmem::Allocator<T, cookmem::MemContextProvider<MyContext>>`.
@@ -198,13 +201,13 @@ since it also changes where everything is placed.  It is not a fix.
 |---|---|
 | `MEM_ERROR_DOUBLE_FREE` | A pointer that is freed twice, or a stale pointer into a released context (above).  The exception is thrown where the error is noticed, not where it was made.  Detection is best effort. |
 | `MEM_ERROR_PADDING` | A write past the end of that allocation.  It is checked when the memory is freed or resized, and partly when its size is read. |
-| Crash in `deallocate ()` or `allocate ()` | A stale pointer into a released context (above), an overflow that damaged the pool, or a pointer that came from another context, `malloc` or `new`.  Freeing it with the wrong context is not detected. |
+| Crash in `deallocate ()` or `allocate ()` | A stale pointer into a released context (above), an overflow that damaged the pool, or a pointer that came from another context, `malloc` or `new`.  Freeing it with the wrong context is not detected, or not always by a `GeneralMemContext`. |
 | `std::terminate` while a container is destroyed | A memory error was detected in a destructor.  Set a breakpoint on the throw of `cookmem::Exception`. |
 | Crash when dereferencing a new pointer | `allocate ()` returns `nullptr` when it fails.  Only `create ()` and the STL adapters throw `std::bad_alloc`. |
 | Allocation fails under `setFootprintLimit ()` | Segments are at least 64 KB by default, and `reallocate ()` can need the old and the new block at once, unless the arena can resize the segment (large memory with `MmapArena` on Linux).  `CachedArena` can return a cached segment that is over the limit although a new one would fit: use `SimpleMemContext`. |
 | Files, locks or heap memory leak | `releaseAll ()` and destroying a context do not call destructors. |
 | Memory grows | `forEachAllocation ()` lists what is still allocated.  Call it before the release.  Free segments are kept for a while, so a high `getFootprint ()` alone is not a leak. |
-| Random failures with threads | A context is not thread-safe, not even for freeing, unless it is a `GeneralMemContext`.  Contexts that share a `CachedArena` must be on the same thread too.  With a `GeneralMemContext`, check that no other thread uses it during `releaseAll ()`, `releaseAllToSystem ()`, `validate ()`, `forEachAllocation ()` or its destructor, or old memory after a release.  Build with `-fsanitize=thread` to find the place. |
+| Random failures with threads | A context is not thread-safe, not even for freeing, unless it is a `GeneralMemContext`.  Contexts that share a `CachedArena` must be on the same thread too.  With a `GeneralMemContext`, check that no other thread uses it during `releaseAll ()`, `releaseAllToSystem ()`, `validate ()`, `forEachAllocation ()` or its destructor, or old memory after a release.  A child process that hangs after `fork ()` may wait for a lock of the context: the child must call `exec ()` before it allocates or frees memory.  Build with `-fsanitize=thread` to find the place. |
 | Crash or wrong data only in optimized builds | A stale pointer, an overflow or uninitialized memory first: these often show up only then.  If the checks for them find nothing, compare with `-fno-strict-aliasing` (below). |
 | "an unused pointer was freed before" from a `GeneralMemContext` | An earlier double free of a block that was written after the first free, or an earlier free of a pointer into the middle of a small block (debug builds report that one right away).  The call that throws usually only emptied a cache, and is not the cause.  If the code can run on one thread, test it with a `SimpleMemContext`, which usually detects it right away. |
 | Errors after a caught `cookmem::Exception` | The context is in a bad state after a memory error.  Do not use it again. |
@@ -220,7 +223,8 @@ since it also changes where everything is placed.  It is not a fix.
   everything as freed, so it does not show leaks or stale pointers then.  Give
   each context its own logger.
 - `setStoringExactSize (true)`, before the first allocation, makes
-  `forEachAllocation ()` report the sizes that were requested.
+  `forEachAllocation ()` report the sizes that were requested.  A `GeneralMemContext`
+  does not have it: use padding there.
 - The type sanitizer of Clang (`-fsanitize=type`) can give thousands of reports
   for memory from CookMem.  The pool accesses its own data as different types,
   and memory that was freed is used again for another type, so a report can also
