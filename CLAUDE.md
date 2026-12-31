@@ -63,8 +63,15 @@ both builds and shows the noise.  For arm64, run the Performance workflow
 (`.github/workflows/perf.yml`): add the `perf` label to the PR, or once the
 workflow is on `master`, run
 `gh.exe workflow run perf.yml --ref <branch> -f arch=arm64`.  When the results
-change, regenerate the README table and `performances/perfdata.js` with
-`./perftest.sh <build dir>`, and update the summary above the table.
+change, regenerate the dlmalloc table in `doxygen/performance.md` and
+`performances/perfdata.js` with `./perftest.sh <build dir>`, and update the summaries
+there and in the README.
+
+`performances/allocators/compare.py` compares `GeneralMemContext` with other allocators
+on Linux and macOS; `doxygen/performance.md` says how to build and run it.  A full run
+takes about an hour on an idle computer.  Its results are
+`performances/allocators_linux.js` and `allocators_macos.js` (`compare.py --data`), and
+the tables in `doxygen/performance.md` and the README.
 
 ## Git and GitHub from WSL
 

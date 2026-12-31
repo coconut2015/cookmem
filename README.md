@@ -18,8 +18,9 @@ those of jemalloc.  It is on the `master` branch, but not in a release yet.
 
 For memory that only one thread uses, a context for each thread is still a good choice,
 for example in an MPP process.  Such a context needs no locks; only getting
-memory from the system or returning it may synchronize.  See "Who CookMem Is
-For" below.
+memory from the system or returning it may synchronize.  It also needs less extra
+memory than `GeneralMemContext`, which is faster for small memory.  See "Performance"
+and "Who CookMem Is For" below.
 
 CookMem is not intended as a drop-in replacement for `malloc` / `free`, unlike
 [nedmalloc](https://www.nedprod.com/programs/portable/nedmalloc/),
@@ -92,45 +93,29 @@ Requirements
 Performance
 -----------
 
-Compared with dlmalloc in the tests below, CookMem is:
+**Several threads.**  `GeneralMemContext` was compared with other allocators in eleven
+workloads.  This is their mean speed (geometric mean), relative to the allocator of the
+system.  Higher is better.
 
-* About 4 times as fast for large blocks that come straight from the arena
-  (perf_cookmem_10) and for interleaved `realloc` growth (perf_cookmem_9).
-* About twice as fast for many blocks of the same size that merge when they are
-  freed (perf_cookmem_7).
-* Faster in the tests that fill a large vector with strings or reuse freed
-  chunks, which take about 20% to 40% less time (perf_cookmem_1, 2 and 4).
-* Slower for a sliding window of blocks of mixed sizes, which takes about 35%
-  to 40% more time (perf_cookmem_11).
-* About the same in the other tests.
+|  | GeneralMemContext | jemalloc | mimalloc | tcmalloc |
+|:---|---:|---:|---:|---:|
+| Linux, 1 thread | 2.99 | 1.82 | 2.63 | 3.05 |
+| Linux, 8 threads | 3.98 | 2.51 | 2.14 | 1.96 |
+| Linux, 24 threads | 3.31 | 2.44 | 1.90 | 0.97 |
+| macOS, 1 thread | 2.83 | 1.12 | 2.53 | 1.49 |
+| macOS, 12 threads | 5.53 | 2.87 | 3.61 | 2.18 |
 
-Neither dlmalloc nor CookMem uses locks in these tests.  CookMem was tested with
-both types of tree for its large chunk bins: the red-black tree (RB-tree), which
-is the default, and the AVL tree.
+With as many threads as hardware threads, it is the fastest of these for mixed sizes,
+large blocks, and memory that one thread allocates for another one.  mimalloc is faster
+in some workloads with small blocks.
 
-An [interactive chart](https://coconut2015.github.io/cookmem/performance.html) of these results is
-available with the documentation.
+**One thread.**  `MemContext`, for one thread at a time, was compared with dlmalloc.  It
+is about 4 times as fast for large blocks and interleaved `realloc` growth, and up to
+twice as fast if freed memory is merged or reused.  It is slower for a sliding window of
+blocks of mixed sizes, and about the same in the other tests.
 
-The tests were run on an Intel Core Ultra 9 275HX with Ubuntu 26.04 (WSL2), built by
-GCC 15.2 with `-O3`.  Times vary between runs by about 10%, so small
-differences are not significant.  Each test was run 15 times. For each column, the best and the worst
-times were dropped and the remaining times were averaged. The numbers are
-in seconds.
-
-| Test | What it covers | dlmalloc | CookMem (RB-tree) | CookMem (AVL-tree) |
-|------|----------------|---------:|------------------:|-------------------:|
-| perf_cookmem_1 | Copy a 200-character string into a vector 1M times (small bins, plus large vector growth) | 0.130467 | 0.107600 | 0.101069 |
-| perf_cookmem_2 | Same as perf_cookmem_1, then clear and fill again (reuse of freed chunks) | 0.233288 | 0.149921 | 0.136303 |
-| perf_cookmem_3 | 10k strings of growing length 1 to 10000 (mostly tree bins) | 0.018883 | 0.018493 | 0.018756 |
-| perf_cookmem_4 | Same as perf_cookmem_3, then clear and build again (reuse of freed tree chunks) | 0.031420 | 0.023405 | 0.023957 |
-| perf_cookmem_5 | Small same-size churn (`std::list<int>`, small bins) | 0.056635 | 0.058398 | 0.059528 |
-| perf_cookmem_6 | Mixed sizes (`std::map<int, std::string>`, values 0-999 chars, erase and re-insert) | 0.087748 | 0.094232 | 0.096046 |
-| perf_cookmem_7 | 50k blocks of 1KB: free every other one, then the rest, which merges them with free neighbors | 0.032102 | 0.016215 | 0.017903 |
-| perf_cookmem_8 | Fragmentation and best-fit search (sizes 256 B-8 KB, refill the holes) | 0.061988 | 0.056933 | 0.057098 |
-| perf_cookmem_9 | Interleaved `realloc` growth up to 32KB | 0.239143 | 0.056632 | 0.058378 |
-| perf_cookmem_10 | Large blocks (128KB-4MB) going straight to the arena | 0.013972 | 0.003426 | 0.003380 |
-| perf_cookmem_11 | Sliding window (FIFO) of 1024 live blocks, 16-2047 bytes | 0.075247 | 0.102643 | 0.104175 |
-| perf_cookmem_12 | 10k vectors grown in interleaved order | 0.020065 | 0.019218 | 0.020237 |
+See [Performance](https://coconut2015.github.io/cookmem/performance.html) for all
+results, with charts, and for how they were measured.
 
 Who CookMem Is For
 ==================
@@ -188,9 +173,9 @@ when the memory after it is free.
 * Latency-sensitive code, such as audio processing or order books, where a
   cookmem::FixedArena over a preallocated buffer avoids system calls.
 
-Modern system allocators also avoid locks with per-thread caches, so measure
-with your own workload; the performance results above compare CookMem
-with dlmalloc.
+Allocators with per-thread caches also avoid most locks, and are often faster for small
+memory, so measure with your own workload.  See
+[Performance](https://coconut2015.github.io/cookmem/performance.html).
 
 Memory Shared by Threads
 ------------------------
@@ -297,7 +282,7 @@ Links
   * [Installation](https://coconut2015.github.io/cookmem/install.html)
   * [Build Instructions](https://coconut2015.github.io/cookmem/build.html)
   * [References](https://coconut2015.github.io/cookmem/references.html)
-  * [Performance Chart](https://coconut2015.github.io/cookmem/performance.html)
+  * [Performance](https://coconut2015.github.io/cookmem/performance.html)
   * [Documentation of version 1.7.0](https://coconut2015.github.io/cookmem/1.7.0/), the latest release
 * Source: https://github.com/coconut2015/cookmem
 * Tutorials with slides and examples: https://github.com/coconut2015/cookmem-tutorials
