@@ -526,6 +526,20 @@ target_link_libraries(example_GeneralMemContext Threads::Threads)
 add_test(NAME example_GeneralMemContext
 	COMMAND example_GeneralMemContext)
 
+# Sanitizers replace new and delete themselves.
+set (COOKMEM_ALL_FLAGS "${CMAKE_CXX_FLAGS}")
+foreach (config ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
+	string (TOUPPER "${config}" config)
+	set (COOKMEM_ALL_FLAGS "${COOKMEM_ALL_FLAGS} ${CMAKE_CXX_FLAGS_${config}}")
+endforeach ()
+if (NOT "${COOKMEM_ALL_FLAGS}" MATCHES "[-/]fsanitize")
+	add_executable(example_ReplaceNew
+		examples/example_ReplaceNew.cpp)
+	target_link_libraries(example_ReplaceNew Threads::Threads)
+	add_test(NAME example_ReplaceNew
+		COMMAND example_ReplaceNew)
+endif ()
+
 # -- code coverage -----------------------------------------------------------
 # test_coverage builds the test and example executables, runs the tests once
 # with ctest and generates the report.

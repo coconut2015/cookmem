@@ -27,8 +27,9 @@ Separating the memory arena from the memory pool makes it easy to build a
 custom memory context for your needs. See \ref references "References" for
 the available arenas and loggers. CookMem also provides ready-to-use
 memory contexts, including cookmem::SimpleMemContext and
-cookmem::CachedMemContext. This flexibility was a primary motivation for
-the project.
+cookmem::CachedMemContext for one thread at a time, and
+cookmem::SimpleGeneralMemContext for several threads. This flexibility was a primary
+motivation for the project.
 
 \section FixedArena FixedArena
 
@@ -48,7 +49,7 @@ by name on Windows, such as `PAGE_READWRITE`, include `windows.h` in your
 program.  The CookMem headers do not include it for desktop programs.
 
 It should be noted that this arena does not track the memory segments
-since cookmem::MemPool already does the tracking.
+since the memory pool already does the tracking.
 
 \include example_SimpleMemContext.cpp
 
@@ -133,6 +134,8 @@ be larger than the requested size, because of the alignment, the minimum chunk
 size, or a remainder of the memory chunk that was too small to split off.
 However, an option can be enabled to save the exact size. This option does not
 use extra memory, but it does require additional bookkeeping time.
+cookmem::GeneralMemContext does not have this option.  It reports the exact size only
+with padding.
 
 `contains (ptr, true)` checks whether a pointer returned by the context is still
 allocated: whether it is in a segment of the context, and its memory is marked as
@@ -150,11 +153,16 @@ the memory that was never freed.  With padding, or with
 `setStoringExactSize (true)`, the sizes are the sizes that were requested.
 Call `setStoringExactSize (true)` before the first allocation, since the
 allocations that already exist only change when they are resized.
+cookmem::GeneralMemContext has no `setStoringExactSize ()`, so use padding there.  No
+other thread may use it during the call.  The visitor must not call any function of the
+context, or wait for a thread that used it to exit.
 
 The visitor function must not allocate, free or resize memory of the context
 that is being walked, since that changes the allocations while they are
 visited.  It can use other contexts or the global heap, for example to
-print or to collect the results.
+print or to collect the results.  If the context is the global heap (see
+\ref replaceNew "Replacing new and malloc"), collect them in another context, and print
+them after the walk.
 
 \include example_leaks.cpp
 
@@ -211,8 +219,10 @@ whole limit (see \ref behavior "Detailed Behavior").
 cookmem::StatsLogger gathers statistics on allocations and memory segments:
 counts, current and peak sizes, and how the allocations were satisfied.  Use
 it as the logger of a memory context and read the statistics with
-`getLogger ().getStats ()`.  The default logger, cookmem::NoActionMemLogger,
-does nothing, so the statistics cost nothing unless you ask for them.
+`getLogger ().getStats ()`.  With cookmem::GeneralMemContext, use `forEachLogger ()`,
+which locks the logger, so its visitor must not use the context.  The default logger,
+cookmem::NoActionMemLogger, does nothing, so the statistics cost nothing unless you ask
+for them.
 
 Byte counts use the sizes that `getSize ()` reports: the requested sizes
 when the exact size is stored (see \ref querying "Querying Pointer
@@ -375,3 +385,61 @@ used.
 
 See \ref impl_general "Thread Caches and Slabs" for how it works, and
 \ref limitations "Limitations".
+
+\section replaceNew Replacing new and malloc
+
+CookMem does not replace `new` or `malloc` by itself.  A program can do this with a
+cookmem::GeneralMemContext.  Other contexts are not suitable, since any thread can call
+these functions.
+
+Often, less is enough: containers can use cookmem::Allocator or cookmem::MemResource,
+and many C libraries accept functions for allocating and freeing memory.
+
+**Replacing `new` and `delete`** is part of standard C++.  Put these functions in one
+source file of the program:
+
+\include example_ReplaceNew.cpp
+
+* Do not destroy the context, and do not call its `releaseAll ()`.
+* On Linux and macOS, shared libraries usually use the functions of the program too.  On
+  Windows, each DLL has its own, unless it is replaced there as well.  Memory must then be
+  freed by the module that allocated it.
+* Leave them out of builds with a sanitizer, which replaces these functions itself.
+* After `fork ()` in a program with several threads, the child process can hang if it
+  allocates or frees memory before it calls `exec ()`.  See \ref limitations "Limitations".
+
+**Replacing `malloc` and `free`** affects all code of the process, including the C
+library.  How to do it depends on the system:
+
+| System | How |
+|---|---|
+| Linux | Define the functions in the program, or in a shared library that is loaded with `LD_PRELOAD`.  The [glibc manual](https://sourceware.org/glibc/manual/latest/html_node/Replacing-malloc.html) lists them |
+| macOS | Defining them in the program does not affect the libraries of the system.  Register a malloc zone as the default one, as jemalloc does, or interpose the functions with a library in `DYLD_INSERT_LIBRARIES` |
+| Windows | The C runtime does not support it.  mimalloc redirects the functions with a DLL when the program starts |
+
+If you only need a faster `malloc`, use jemalloc or mimalloc, which do all of this.  To do
+it with CookMem, these points matter.  They were tried on Linux with glibc:
+
+* **The context calls `malloc` itself**, for its tables, and so does the C++ library when a
+  thread uses the context for the first time.  Set a `thread_local` flag during each call
+  of the context, also while it is created.  Check the flag before anything else.  If it is
+  set, call the functions of the system, such as `__libc_malloc ()` and `__libc_free ()` of
+  glibc.  Compile a shared library with `-ftls-model=initial-exec`, since access to
+  `thread_local` data can call `malloc` too.
+* **`free ()`, `realloc ()` and `malloc_usable_size ()` get pointers from both.**
+  `contains (ptr)` tells whether the context has the memory.  If not, pass the pointer to
+  the function of the system.
+* **Replace all of the functions:** `malloc`, `free`, `calloc`, `realloc`,
+  `aligned_alloc`, `posix_memalign`, `memalign`, `valloc`, `pvalloc` and
+  `malloc_usable_size`.  If one is missing, its memory can get to the wrong `free ()`.
+* **Follow the C rules:** align memory to `alignof (std::max_align_t)`, as in the example
+  above.  On 32-bit Linux, `reallocate ()` can lose this alignment when it moves memory, so
+  allocate, copy and free there instead.  `realloc ()` allocates if the pointer is null.
+  In glibc, it frees the memory if the size is 0, but `reallocate ()` does not.  Set
+  `errno` to `ENOMEM` if an allocation fails, and keep `errno` in `free ()`.  An exception
+  must not leave these functions, so declare them `noexcept`.  Creating the context can
+  throw `std::bad_alloc`: catch it, and treat it as a failed allocation.
+* **Use cookmem::MmapArena**, since cookmem::MallocArena calls `malloc`.
+* **`fork ()`** has the same problem as above.  POSIX only allows async-signal-safe
+  functions in the child process then, so not even `malloc`, but some programs rely on
+  the `malloc` of glibc working there.

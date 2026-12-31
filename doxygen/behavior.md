@@ -70,6 +70,11 @@ after it when possible.  The next steps can then happen in place, so growing a
 large buffer a few bytes at a time does not copy it at every step.  The free
 space is part of the footprint, and other allocations can use it.
 
+cookmem::GeneralMemContext differs in two points.  It uses `mremap` only for memory
+with a segment of its own, which is usually memory of 4 MB or more.  If memory above
+32 KB grows by a small step and has to be copied, the new memory gets the extra space
+when possible, which then belongs to this allocation only.
+
 For large buffers it is still best to grow by a factor, such as 1.5 or 2, as
 `std::vector` does.
 
@@ -106,6 +111,16 @@ describes how to find such pointers.  It is written for AI coding assistants,
 and includes a helper that lists the pointers from one context into another.
 
 ### Releasing Memory
+
+The trimming passes and the settings below are those of the contexts for one thread.
+cookmem::GeneralMemContext keeps free memory in the caches of the threads, and about
+32 MB of empty segments, or more if it uses much memory.  It releases memory over time
+while it is used, but memory with a segment of its own, which is usually memory of 4 MB or
+more, right away when it is freed.
+`releaseEmptySegments ()` releases empty segments at once, except for those with blocks in
+the caches of other running threads.  See \ref impl_general
+"Thread Caches and Slabs".  `releaseAll ()` and `releaseAllToSystem ()` work as described
+below, but no other thread may use the context during the call.
 
 When memory is deallocated, the memory pool usually does not release memory
 segments to the arena right away, even when a segment becomes entirely free.

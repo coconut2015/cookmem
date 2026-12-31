@@ -3,7 +3,9 @@ Implementation Details {#implementation}
 
 This page describes how CookMem manages memory internally, and how it
 compares with [dlmalloc](https://gee.cs.oswego.edu/dl/html/malloc.html),
-which it is based on.  It is meant for readers who want to understand,
+which cookmem::MemPool is based on.  cookmem::GeneralMemPool, for several threads, works
+differently: see \ref impl_general "Thread Caches and Slabs".  The other sections
+describe cookmem::MemPool.  This page is meant for readers who want to understand,
 debug or modify the allocator.  You do not need it to use CookMem.
 
 Sizes below are given for 64-bit platforms, with 32-bit values in
@@ -18,11 +20,11 @@ CookMem is split into layers that are combined through templates:
   caller-provided buffer) and cookmem::CachedArena (caches freed segments of
   another arena).
 * A **memory pool** (cookmem::MemPool) carves segments into chunks and
-  implements the dlmalloc algorithms.  It is internal and is used through a
-  memory context.
+  implements the dlmalloc algorithms.  cookmem::GeneralMemPool has thread caches and
+  slabs instead.  Pools are internal and are used through a memory context.
 * A **memory context** (cookmem::MemContext, cookmem::SimpleMemContext,
-  cookmem::CachedMemContext) owns or references an arena and a logger, and
-  exposes the pool to users.
+  cookmem::CachedMemContext, cookmem::GeneralMemContext) owns or references an
+  arena, has a logger, and exposes the pool to users.
 * A **logger** (cookmem::NoActionMemLogger, cookmem::StatsLogger) receives
   every allocation, deallocation, segment and error event.
 * cookmem::Allocator adapts a context to the STL allocator interface, and
@@ -567,7 +569,8 @@ padding, the exact size is stored at the end of the block.
   words; use `allocateAligned ()` for larger alignments.
 * **An explicit trim call.**  dlmalloc's `malloc_trim` releases unused
   memory on request.  CookMem releases empty segments on its own schedule
-  (see above); `releaseAll ()` releases everything.
+  (see above); `releaseAll ()` releases everything.  Only
+  cookmem::GeneralMemContext has `releaseEmptySegments ()`.
 * **Locks.**  dlmalloc can lock each mspace (`USE_LOCKS`).  Use
   cookmem::GeneralMemContext to share a context between threads (see above).
 * **`FOOTERS` mode**, where each chunk records which mspace it belongs to,
