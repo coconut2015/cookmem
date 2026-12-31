@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Heng Yuan
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  Comparison of GeneralMemContext with other allocators.  The numbers come from
+  allocators_linux.js and allocators_macos.js, which allocators/compare.py generates.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeneralMemContext and Other Allocators</title>
+<link rel="stylesheet" href="performance.css">
+</head>
+<body>
+<main>
+  <p><a href="performance.html">Performance</a> &rsaquo; Several threads</p>
+  <h1>GeneralMemContext and Other Allocators</h1>
+  <p class="muted" id="summary">Loading results...</p>
+
+  <div class="controls">
+    <label>Computer <select id="computer"></select></label>
+    <label>Workload <select id="workload"></select></label>
+    <button type="button" id="viewRelative" aria-pressed="true">Relative</button>
+    <button type="button" id="viewSpeed" aria-pressed="false">Operations</button>
+  </div>
+  <p id="description"></p>
+
+  <div id="chart" class="chart" role="img" aria-label="Line chart of the speed by number of threads"></div>
+  <p class="muted">Higher is better.  Select a name above the lines to show or hide it.</p>
+
+  <div class="table-wrap"><table id="speed"></table></div>
+  <p class="muted" id="speedNote"></p>
+
+  <h2>Latency</h2>
+  <p>
+    Time of single calls in nanoseconds: half of the calls took at most the time in the
+    50% column, and so on.  It includes the time to read the clock.  <span id="clock"></span>
+  </p>
+  <div class="controls">
+    <label>Workload <select id="latencyWorkload"></select></label>
+  </div>
+  <div class="table-wrap"><table id="latency"></table></div>
+
+  <h2>Memory</h2>
+  <p>
+    Each thread keeps 10,000 blocks of 16 B to 32 KB, and has replaced blocks at random
+    1,000,000 times.  The overhead is the memory of the process compared with the requested bytes.
+  </p>
+  <div class="table-wrap"><table id="memory"></table></div>
+
+  <p class="muted">
+    See <a href="performance.html#performanceThreads">the documentation</a> for details, and
+    <code>performances/allocators/compare.py</code> for how the numbers are produced.
+  </p>
+</main>
+
+<script src="allocators_linux.js"></script>
+<script src="allocators_macos.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var computers = window.COOKMEM_ALLOCATORS || [];
+  var OVERALL = "overall";
+
+  // Name and color of each allocator, in the order of the table and legend.  Those that
+  // are far behind with several threads are not in the chart at first.  The allocator of
+  // the system is the reference line, so it has no color of its own.
+  var ALLOCATORS = {
+    general:   { name: "GeneralMemContext", color: "--s1", shown: true },
+    jemalloc:  { name: "jemalloc", color: "--s2", shown: true },
+    mimalloc:  { name: "mimalloc", color: "--s3", shown: true },
+    tcmalloc:  { name: "tcmalloc", color: "--s4", shown: true },
+    nedmalloc: { name: "nedmalloc", color: "--s5", shown: false },
+    glibc:     { name: "glibc", color: "--dl", shown: true },
+    macos:     { name: "macOS", color: "--dl", shown: true },
+    cached:    { name: "CachedMemContext per thread", color: "--s6", shown: false },
+    own:       { name: "SimpleMemContext per thread", color: "--s7", shown: false },
+    locked:    { name: "SimpleMemContext and mutex", color: "--muted", type: "dotted", shown: false },
+    dlmalloc:  { name: "dlmalloc", color: "--s8", shown: false }
+  };
+
+  function byId (id) {
+    return document.getElementById(id);
+  }
+
+  function showMessage (text) {
+    byId("chart").style.height = "auto";
+    byId("chart").className = "message";
+    byId("chart").textContent = text;
+  }
+
+  if (computers.length === 0) {
+    byId("summary").textContent = "";
+    showMessage("No results found.  They are written by performances/allocators/compare.py --data.");
+    return;
+  }
+
+  var selected = {};
+  Object.keys(ALLOCATORS).forEach(function (a) { selected[ALLOCATORS[a].name] = ALLOCATORS[a].shown; });
+  var relative = true;
+  var chart = null;
+
+  function computer () {
+    return computers[byId("computer").value];
+  }
+
+  function allocators () {
+    return Object.keys(ALLOCATORS).filter(function (a) { return computer().allocators.indexOf(a) >= 0; });
+  }
+
+  function isNumber (x) {
+    return typeof x === "number";
+  }
+
+  // Three digits are enough for results that vary by a few percent.
+  function format (x) {
+    if (!isNumber(x)) {
+      return "-";
+    }
+    return x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x >= 0.01 || x === 0 ? x.toFixed(2) : x.toFixed(4);
+  }
+
+  function workload () {
+    var name = byId("workload").value;
+    return computer().workloads.filter(function (w) { return w.name === name; })[0];
+  }
+
+  // The speed of an allocator for each number of threads, in million operations per
+  // second or relative to the allocator of the system.
+  function speeds (w, a, isRelative) {
+    return computer().threads.map(function (t, i) {
+      var x = w.speed[a][i];
+      if (!isRelative || !isNumber(x)) {
+        return x;
+      }
+      var base = w.speed[computer().system][i];
+      return isNumber(base) ? x / base : null;
+    });
+  }
+
+  // The geometric mean over the workloads that the allocator can run.
+  function overall (a) {
+    return computer().threads.map(function (t, i) {
+      var logs = [];
+      computer().workloads.forEach(function (w) {
+        var x = speeds(w, a, true)[i];
+        if (isNumber(x)) {
+          logs.push(Math.log(x));
+        }
+      });
+      return logs.length ? Math.exp(logs.reduce(function (s, x) { return s + x; }, 0) / logs.length) : null;
+    });
+  }
+
+  function values (a) {
+    var w = workload();
+    return w ? speeds(w, a, relative) : overall(a);
+  }
+
+  function addRow (table, cells, header, className) {
+    var row = document.createElement("tr");
+    row.className = className || "";
+    cells.forEach(function (text, i) {
+      var cell = document.createElement(header ? "th" : "td");
+      cell.textContent = text;
+      if (i > 0) {
+        cell.className = "num";
+      }
+      row.appendChild(cell);
+    });
+    table.appendChild(row);
+  }
+
+  function rowClass (a) {
+    return a === "general" ? "own-row" : "";
+  }
+
+  function fillSpeedTable () {
+    var table = byId("speed");
+    var w = workload();
+    table.textContent = "";
+    addRow(table, ["Threads"].concat(computer().threads.map(String)), true);
+    allocators().forEach(function (a) {
+      var row = values(a).map(function (x, i) {
+        return format(x) + (w && isNumber(x) && w.varies[a][i] ? "~" : "");
+      });
+      addRow(table, [ALLOCATORS[a].name].concat(row), false, rowClass(a));
+    });
+    byId("speedNote").textContent = w
+      ? "~ marks allocators whose operations per second vary: the middle half of the rounds " +
+        "spreads over more than 20%."
+      : "A context per thread cannot run the workloads in which threads share memory, " +
+        "so its numbers cover fewer workloads.";
+  }
+
+  function fillLatencyTable () {
+    var table = byId("latency");
+    var result = computer().latency[byId("latencyWorkload").value];
+    table.textContent = "";
+    addRow(table, ["", "allocate 50%", "99%", "99.9%", "99.99%", "free 50%", "99%", "99.9%", "99.99%"], true);
+    allocators().forEach(function (a) {
+      if (result.ns[a]) {
+        addRow(table, [ALLOCATORS[a].name].concat(result.ns[a].map(function (x) {
+          return Math.round(x).toLocaleString("en-US");
+        })), false, rowClass(a));
+      }
+    });
+  }
+
+  function fillMemoryTable () {
+    var table = byId("memory");
+    var cells = [""];
+    computer().memory.forEach(function (m) {
+      var threads = m.threads === 1 ? "1 thread" : m.threads + " threads";
+      cells.push(threads + ": in use, MB", "overhead", "after freeing all, MB");
+    });
+    table.textContent = "";
+    addRow(table, cells, true);
+    allocators().forEach(function (a) {
+      var row = [ALLOCATORS[a].name];
+      computer().memory.forEach(function (m) {
+        var mb = m.mb[a];
+        row.push(format(mb[1]), Math.round(100 * mb[1] / mb[0] - 100) + "%", format(mb[2]));
+      });
+      addRow(table, row, false, rowClass(a));
+    });
+  }
+
+  function drawChart () {
+    if (!chart) {
+      return;
+    }
+    var css = getComputedStyle(document.documentElement);
+    var color = function (name) { return css.getPropertyValue(name).trim(); };
+    var fg = color("--fg"), muted = color("--muted"), border = color("--border");
+    var isRelative = relative || !workload();
+    var unit = isRelative ? "x" : " M/s";
+    chart.setOption({
+      textStyle: { color: fg },
+      legend: { top: 0, textStyle: { color: fg }, inactiveColor: muted, inactiveBorderColor: muted, selected: selected },
+      grid: { left: 8, right: 24, top: chart.getWidth() < 600 ? 144 : 72, bottom: 32, containLabel: true },
+      tooltip: {
+        trigger: "axis",
+        confine: true,
+        backgroundColor: color("--panel"),
+        borderColor: border,
+        textStyle: { color: fg },
+        order: "valueDesc",
+        valueFormatter: function (x) { return isNumber(x) ? format(x) + unit : "-"; }
+      },
+      xAxis: {
+        type: "category",
+        name: "threads",
+        nameLocation: "middle",
+        nameGap: 24,
+        nameTextStyle: { color: muted },
+        data: computer().threads.map(String),
+        axisLabel: { color: muted },
+        axisLine: { lineStyle: { color: border } },
+        axisTick: { show: false }
+      },
+      yAxis: {
+        type: "value",
+        name: isRelative ? "speed relative to " + ALLOCATORS[computer().system].name
+                         : "million operations per second",
+        nameTextStyle: { color: muted, align: "left" },
+        axisLabel: { color: muted },
+        splitLine: { lineStyle: { color: border } }
+      },
+      series: allocators().map(function (a) {
+        var system = a === computer().system;
+        return {
+          name: ALLOCATORS[a].name,
+          type: "line",
+          symbol: "circle",
+          symbolSize: system ? 0 : 8,
+          color: color(ALLOCATORS[a].color),
+          lineStyle: { width: a === "general" ? 3 : 2, type: system ? "dashed" : ALLOCATORS[a].type || "solid" },
+          itemStyle: { borderColor: color("--bg"), borderWidth: 1 },
+          z: a === "general" ? 3 : 2,
+          data: values(a)
+        };
+      })
+    }, true);
+  }
+
+  function show () {
+    var c = computer();
+    var w = workload();
+    byId("summary").textContent = c.processor + ".  Results from " + c.date + ": the median of " + c.rounds +
+      " rounds of " + c.ms + " ms each, compiled by " + c.compiler + ".";
+    byId("description").textContent = w ? w.name + ": " + w.description.replace(/`/g, "") + "."
+      : "Geometric mean of the speed over all workloads, relative to " + ALLOCATORS[c.system].name + ".";
+    byId("clock").textContent = c.system === "macos" ? "That clock counts in steps of 42 ns." : "Here that is about 20 ns.";
+    byId("viewRelative").setAttribute("aria-pressed", String(relative || !w));
+    byId("viewSpeed").setAttribute("aria-pressed", String(!relative && !!w));
+    byId("viewSpeed").disabled = !w;
+    fillSpeedTable();
+    fillLatencyTable();
+    fillMemoryTable();
+    drawChart();
+  }
+
+  function addOption (select, value, text) {
+    var option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    select.appendChild(option);
+  }
+
+  // The number of threads differs between the computers.
+  function fillLatencyMenu () {
+    var select = byId("latencyWorkload");
+    var index = Math.max(select.selectedIndex, 0);
+    select.textContent = "";
+    computer().latency.forEach(function (l, i) {
+      addOption(select, i, l.workload + ", " + l.threads + (l.threads === 1 ? " thread" : " threads"));
+    });
+    select.selectedIndex = index;
+  }
+
+  computers.forEach(function (c, i) { addOption(byId("computer"), i, c.name); });
+  addOption(byId("workload"), OVERALL, "Overall");
+  computers[0].workloads.forEach(function (w) { addOption(byId("workload"), w.name, w.name); });
+  fillLatencyMenu();
+
+  byId("computer").addEventListener("change", function () { fillLatencyMenu(); show(); });
+  byId("workload").addEventListener("change", show);
+  byId("latencyWorkload").addEventListener("change", fillLatencyTable);
+  byId("viewRelative").addEventListener("click", function () { relative = true; show(); });
+  byId("viewSpeed").addEventListener("click", function () { relative = false; show(); });
+
+  if (window.echarts) {
+    chart = echarts.init(byId("chart"), null, { renderer: "svg" });
+    chart.on("legendselectchanged", function (event) { selected = event.selected; });
+    window.addEventListener("resize", function () { chart.resize(); drawChart(); });
+  } else {
+    showMessage("The chart library could not be loaded.  The results are in the tables below.");
+  }
+  // Follow a change between light and dark.
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawChart);
+  show();
+})();
+</script>
+</body>
+</html>

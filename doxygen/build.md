@@ -103,6 +103,10 @@ Use the `release` type for meaningful times.
 
 `perftest.sh` runs each test 5 times (set `RUNS` to change this), drops the
 best and the worst time of each allocator, and averages the rest.  It prints
-a markdown table that can be pasted into `README.md`.  It also writes the
+a markdown table that can be pasted into `doxygen/performance.md`.  It also writes the
 results to `performances/perfdata.js`, which the
-[performance chart](performance.html) displays.
+[chart](performance_dlmalloc.html) displays.
+
+`performances/allocators/compare.py` compares a context that several threads share with
+other allocators, on Linux and macOS.  See
+\ref performanceRun "How It Was Measured".

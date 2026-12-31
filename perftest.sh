@@ -10,11 +10,11 @@
 #   build directory     where perf_cookmem_* executables are (default: release)
 #   report file         optional file to also save the markdown report to
 #
-# The report is printed to stdout, ready to paste into README.md.
+# The report is printed to stdout, ready to paste into doxygen/performance.md.
 # Progress messages go to stderr.
 #
 # The results are also written to performances/perfdata.js, which the chart
-# page performances/performance.html loads.  Set DATA_FILE to write it
+# page performances/performance_dlmalloc.html loads.  Set DATA_FILE to write it
 # somewhere else, or set it to an empty string to skip it.
 
 BIN_DIR="${1:-release}"

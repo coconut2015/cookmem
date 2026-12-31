@@ -357,7 +357,7 @@ If each thread only uses its own memory, a context for each thread also works:
 | | Context for each thread | cookmem::GeneralMemContext |
 |---|---|---|
 | Memory can be freed by any thread | no | yes |
-| Speed with several threads | fast | fastest for small memory |
+| Speed (see \ref performanceOwn "Performance") | high for large memory, with cookmem::CachedMemContext | higher for small memory |
 | Free memory that is kept | little | more, in caches and slabs |
 | What belongs to a thread | the context | a cache, until the thread exits |
 | Double free after the memory was written | detected | often detected later |

@@ -19,3 +19,5 @@ Makefile
 backup
 /packaging/conan/all/test_package/build
 /packaging/conan/all/test_package/CMakeUserPresets.json
+/performances/allocators/results*
+__pycache__

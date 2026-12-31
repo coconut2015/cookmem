@@ -771,6 +771,7 @@ INPUT                  = ../README.md \
 						 ../doxygen/behavior.md \
 						 ../doxygen/limitations.md \
 						 ../doxygen/implementation.md \
+						 ../doxygen/performance.md \
 						 ../doxygen/build.md \
 						 ../doxygen/references.md \
 						 ../doxygen/license.md \
@@ -1137,8 +1138,12 @@ HTML_EXTRA_STYLESHEET  =
 # files will be copied as-is; there are no commands or markers available.
 # This tag requires that the tag GENERATE_HTML is set to YES.
 
-HTML_EXTRA_FILES       = @PROJECT_SOURCE_DIR@/performances/performance.html \
-                         @PROJECT_SOURCE_DIR@/performances/perfdata.js
+HTML_EXTRA_FILES       = @PROJECT_SOURCE_DIR@/performances/performance_dlmalloc.html \
+                         @PROJECT_SOURCE_DIR@/performances/perfdata.js \
+                         @PROJECT_SOURCE_DIR@/performances/performance_threads.html \
+                         @PROJECT_SOURCE_DIR@/performances/allocators_linux.js \
+                         @PROJECT_SOURCE_DIR@/performances/allocators_macos.js \
+                         @PROJECT_SOURCE_DIR@/performances/performance.css
 
 # The HTML_COLORSTYLE_HUE tag controls the color of the HTML output. Doxygen
 # will adjust the colors in the style sheet and background images according to
