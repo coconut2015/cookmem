@@ -515,9 +515,10 @@ get entirely empty.  An empty slab is freed, unless it is the only one with free
 **Heaps.**  Slabs and larger allocations are runs of frames in segments of 1 MB to 32 MB,
 or smaller ones if the arena or the footprint limit does not allow this.
 Free runs are merged with their neighbors, and have bins by size.  There are
-several heaps with a lock each.  A thread uses the heap
-that it used last, and moves to a new one if that is locked.  There are at most as
-many as hardware threads.
+several heaps with a lock each.  A thread uses the heap that it used last, and moves to
+a new one if that is locked.  There are at most 1.5 for each hardware thread, rounded
+up, so that programs with more threads than that rarely have to wait either.  The limit
+is 256, or 24 if the number of hardware threads is not known.
 jemalloc calls its heaps "arenas".  They are not CookMem arenas, which only provide
 segments.  All heaps of a pool get their segments from the same CookMem arena.
 
