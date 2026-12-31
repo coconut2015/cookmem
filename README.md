@@ -298,5 +298,6 @@ Links
   * [Build Instructions](https://coconut2015.github.io/cookmem/build.html)
   * [References](https://coconut2015.github.io/cookmem/references.html)
   * [Performance Chart](https://coconut2015.github.io/cookmem/performance.html)
+  * [Documentation of version 1.7.0](https://coconut2015.github.io/cookmem/1.7.0/), the latest release
 * Source: https://github.com/coconut2015/cookmem
 * Tutorials with slides and examples: https://github.com/coconut2015/cookmem-tutorials
