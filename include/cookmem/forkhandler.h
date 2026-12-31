@@ -41,6 +41,7 @@ namespace cookmem
  */
 class ForkHandler
 {
+#if defined (__unix__) || defined (__APPLE__)
 public:
     /**
      * Get all locks of a pool.  It must not wait for long.
@@ -67,11 +68,9 @@ public:
     static void
     initialize ()
     {
-#if defined (__unix__) || defined (__APPLE__)
         // If this throws, the next call tries it again.
         static const bool isRegistered = registerFunctions ();
         (void) isRegistered;
-#endif  // defined (__unix__) || defined (__APPLE__)
     }
 
     /** Add the pool, once it can be used. */
@@ -135,7 +134,6 @@ private:
         }
     }
 
-#if defined (__unix__) || defined (__APPLE__)
     static bool
     registerFunctions ()
     {
@@ -194,13 +192,30 @@ private:
         }
         registry.lock.unlock ();
     }
-#endif  // defined (__unix__) || defined (__APPLE__)
 
     void* const             m_pool;
     const LockFunction      m_lock;
     const UnlockFunction    m_unlock;
     ForkHandler*            m_prev;
     ForkHandler*            m_next;
+
+#else   // defined (__unix__) || defined (__APPLE__)
+public:
+    template<class Lock, class Unlock>
+    ForkHandler (void*, Lock, Unlock) { }
+
+    ForkHandler (const ForkHandler&) = delete;
+    ForkHandler& operator= (const ForkHandler&) = delete;
+
+    static void
+    initialize () { }
+
+    void
+    add () { }
+
+    void
+    remove () { }
+#endif  // defined (__unix__) || defined (__APPLE__)
 };
 
 /// @endcond

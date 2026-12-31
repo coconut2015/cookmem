@@ -598,6 +598,116 @@ test10 ()
     return 0;
 }
 
+// Trying to get a lock takes about 10 ms, also if each try takes long.  That happens if
+// other threads use all processors.
+int
+test11 ()
+{
+    int numTries = 0;
+    const auto start = std::chrono::steady_clock::now ();
+    ASSERT_EQ (false, cookmem::tryLockForFork ([&numTries] ()
+    {
+        ++numTries;
+        std::this_thread::sleep_for (std::chrono::milliseconds (2));
+        return false;
+    }));
+    ASSERT_EQ (true, std::chrono::steady_clock::now () - start >= std::chrono::milliseconds (10));
+    // At most one every 2 ms, and the first one.
+    ASSERT_EQ (true, numTries <= 7);
+    return 0;
+}
+
+/** What the thread of test12 () uses. */
+struct StackUser
+{
+    cookmem::MmapArena  arena;
+    std::atomic<bool>   isReady;
+    std::atomic<bool>   isDone;
+
+    StackUser ()
+    : arena (),
+      isReady (false),
+      isDone (false)
+    {
+    }
+
+    static void*
+    run (void* ptr)
+    {
+        StackUser& user = *static_cast<StackUser*> (ptr);
+        Context context (user.arena);
+        context.deallocate (context.allocate (100));
+        user.isReady = true;
+        while (!user.isDone.load ())
+        {
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        }
+        return nullptr;
+    }
+};
+
+/** Ends the thread of test12 (), also when the test fails. */
+class StackThread
+{
+public:
+    StackThread (StackUser& user, pthread_t thread)
+    : m_user (user),
+      m_thread (thread)
+    {
+    }
+
+    ~StackThread ()
+    {
+        m_user.isDone = true;
+        pthread_join (m_thread, nullptr);
+    }
+
+private:
+    StackUser&      m_user;
+    const pthread_t m_thread;
+};
+
+// The child process uses the stack of a thread that it does not have for other data, and
+// there was a context on it.  Creating and destroying other contexts must not change it.
+int
+test12 ()
+{
+    const std::size_t size = 1024 * 1024;
+    StackUser user;
+    std::size_t stackSize = size;
+    unsigned char* stack = static_cast<unsigned char*> (user.arena.getSegment (stackSize));
+    ASSERT_NE (nullptr, stack);
+    pthread_attr_t attributes;
+    ASSERT_EQ (0, pthread_attr_init (&attributes));
+    ASSERT_EQ (0, pthread_attr_setstack (&attributes, stack, size));
+    pthread_t thread;
+    ASSERT_EQ (0, pthread_create (&thread, &attributes, StackUser::run, &user));
+    pthread_attr_destroy (&attributes);
+    {
+        StackThread stackThread (user, thread);
+        while (!user.isReady.load ())
+        {
+            std::this_thread::yield ();
+        }
+        runChild ([&] ()
+        {
+            std::memset (stack, 'x', size);
+            {
+                Context context (user.arena);
+                useMemory (context, 1);
+            }
+            std::size_t numChanged = 0;
+            for (std::size_t i = 0; i < size; ++i)
+            {
+                numChanged += stack[i] != 'x';
+            }
+            ASSERT_EQ (std::size_t (0), numChanged);
+        });
+    }
+    user.arena.freeSegment (stack, stackSize);
+    return 0;
+}
+
 int
 main ()
 {
@@ -615,6 +725,8 @@ main ()
         test8 ();
         test9 ();
         test10 ();
+        test11 ();
+        test12 ();
     }
     catch (const unittest::UnitTestException& e)
     {

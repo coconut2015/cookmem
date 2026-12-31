@@ -36,7 +36,15 @@ template<class TryLock>
 inline bool
 tryLockForFork (TryLock tryLock)
 {
-    for (unsigned int i = 0; i < 1100; ++i)
+    if (tryLock ())
+    {
+        return true;
+    }
+    // Not a number of tries, since yield () can take milliseconds if other threads use
+    // all processors.
+    typedef std::chrono::steady_clock Clock;
+    const Clock::time_point end = Clock::now () + std::chrono::milliseconds (10);
+    for (unsigned int i = 0; Clock::now () < end; ++i)
     {
         if (tryLock ())
         {

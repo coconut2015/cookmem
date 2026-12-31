@@ -332,6 +332,7 @@ endif ()
 # warning enabled and treated as an error.
 add_executable(test_warnings
 	tests/test_warnings.cpp)
+target_link_libraries(test_warnings Threads::Threads)
 if (MSVC)
 	target_compile_options(test_warnings PRIVATE /W4 /WX)
 else ()

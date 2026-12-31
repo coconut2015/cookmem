@@ -43,6 +43,9 @@ cookmem::GeneralMemContext has these limits:
   threads hold this lock while they create, use or destroy a context, register the
   function after creating the first context.  If the arena or the logger uses the lock,
   register it before that.  Otherwise `fork ()` can hang.
+* A child process does not have the other threads, but the contexts on their stacks still
+  count as existing.  If it uses such a stack for other data, for example for a new
+  thread, it must not call `fork ()` again.  Contexts elsewhere do not have this problem.
 * An arena with locks of its own must handle `fork ()` itself, and so must a logger that
   uses a lock in its constructor or destructor.
 * With an arena whose memory stays shared after `fork ()`, such as an `MmapArena` with

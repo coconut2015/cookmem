@@ -384,8 +384,7 @@ public:
       m_numEmptyFrames (0),
       m_caches (nullptr),
       m_parkedCaches (nullptr),
-      m_numParkedCaches (0),
-      m_forkHandler (this, lockForFork, unlockAfterFork)
+      m_numParkedCaches (0)
     {
         if (paddingSize > MAX_PADDING_SIZE)
         {
@@ -415,7 +414,7 @@ public:
         {
             m_fastLink = m_link;
         }
-        m_forkHandler.add ();
+        m_link->forkHandler.add ();
     }
 
     GeneralMemPool (const GeneralMemPool&) = delete;
@@ -436,7 +435,7 @@ public:
         releaseSegments ();
         // Only now, since fork () waits until the lock above, the logger and the arena are
         // not in use.  Other pools in the child process can need them.
-        m_forkHandler.remove ();
+        m_link->forkHandler.remove ();
         while (m_caches != nullptr)
         {
             ThreadCache* cache = m_caches;
@@ -1292,6 +1291,7 @@ private:
         ThreadCache*    nextParked;
         std::uint32_t   numSlowCalls;
         std::uint32_t   numFlushRequests;
+        bool            isParked;
         // The slots of all bins follow.
     };
 
@@ -1306,11 +1306,18 @@ private:
         OwnedLock               mutex;
         /** nullptr once the destructor of the pool has started. */
         std::atomic<GeneralMemPool*>    pool;
+        /**
+         * It is not in the pool, since that can be on the stack of a thread that a child
+         * process does not have.  The memory can be used again there, but the list of
+         * pools still has it.
+         */
+        ForkHandler             forkHandler;
 
         explicit Link (GeneralMemPool* p)
         : numUsers (1),
           mutex (),
-          pool (p)
+          pool (p),
+          forkHandler (p, lockForFork, unlockAfterFork)
         {
         }
 
@@ -1709,12 +1716,7 @@ private:
         }
         for (ThreadCache* cache = m_caches; cache != nullptr; cache = cache->next)
         {
-            const ThreadCache* parked = m_parkedCaches;
-            while (parked != nullptr && parked != cache)
-            {
-                parked = parked->nextParked;
-            }
-            if (cache == used || parked != nullptr)
+            if (cache == used || cache->isParked)
             {
                 continue;
             }
@@ -1723,9 +1725,7 @@ private:
                 cache->bins[c].count = 0;
                 cache->bins[c].lowest = 0;
             }
-            cache->nextParked = m_parkedCaches;
-            m_parkedCaches = cache;
-            ++m_numParkedCaches;
+            addParkedCache (cache);
         }
     }
 
@@ -1790,6 +1790,7 @@ private:
         if (entry->cache != nullptr)
         {
             m_parkedCaches = entry->cache->nextParked;
+            entry->cache->isParked = false;
             --m_numParkedCaches;
         }
         else
@@ -1869,6 +1870,13 @@ private:
                 // A double free.  An exiting thread cannot report it.
             }
         }
+        addParkedCache (cache);
+    }
+
+    void
+    addParkedCache (ThreadCache* cache)
+    {
+        cache->isParked = true;
         cache->nextParked = m_parkedCaches;
         m_parkedCaches = cache;
         ++m_numParkedCaches;
@@ -3222,8 +3230,6 @@ private:
     ThreadCache*                m_caches;
     ThreadCache*                m_parkedCaches;
     unsigned int                m_numParkedCaches;
-
-    ForkHandler                 m_forkHandler;
 };
 
 #undef COOKMEM_NOINLINE
