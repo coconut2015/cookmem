@@ -30,6 +30,10 @@
 #include <utility>
 #include <vector>
 
+#if defined (__unix__) || defined (__APPLE__)
+#include <sys/mman.h>
+#endif
+
 #include "unittest.h"
 
 typedef cookmem::SimpleGeneralMemContext<>  Context;
@@ -1981,6 +1985,128 @@ test26 ()
     return 0;
 }
 
+#if defined (__unix__) || defined (__APPLE__)
+/**
+ * The steps of two threads that add a segment at the same time.  All of its operations are
+ * relaxed, so that they do not hide a missing synchronization from ThreadSanitizer.
+ */
+class RelaxedSteps
+{
+public:
+    RelaxedSteps ()
+    : m_step (0)
+    {
+    }
+
+    void
+    set (int step) { m_step.store (step, std::memory_order_relaxed); }
+
+    void
+    waitFor (int step) const
+    {
+        while (m_step.load (std::memory_order_relaxed) < step)
+        {
+            std::this_thread::yield ();
+        }
+    }
+
+private:
+    std::atomic<int>    m_step;
+};
+
+/**
+ * Gives two segments in the address range of one leaf of the frame map.  The second one
+ * is at its start, since ThreadSanitizer does not check the middle of a new leaf.
+ */
+class LeafArena
+{
+public:
+    static RelaxedSteps*    steps;
+
+    LeafArena ()
+    : m_raw (mmap (nullptr, 2 * LEAF_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0)),
+      m_numSegments (0)
+    {
+        if (m_raw == MAP_FAILED)
+        {
+            throw std::bad_alloc ();
+        }
+    }
+
+    ~LeafArena () { munmap (m_raw, 2 * LEAF_SIZE); }
+
+    LeafArena (const LeafArena&) = delete;
+    LeafArena& operator= (const LeafArena&) = delete;
+
+    void*
+    getSegment (std::size_t&)
+    {
+        char* start = reinterpret_cast<char*> ((reinterpret_cast<std::uintptr_t> (m_raw) + LEAF_SIZE - 1) & ~(LEAF_SIZE - 1));
+        if (m_numSegments.fetch_add (1, std::memory_order_relaxed) == 0)
+        {
+            // The first heap is locked now, so the other thread uses another one.
+            steps->set (1);
+            steps->waitFor (2);
+            return start + LEAF_SIZE / 2;
+        }
+        steps->set (2);
+        steps->waitFor (3);
+        return start;
+    }
+
+    bool
+    freeSegment (void*, std::size_t) { return true; }
+
+private:
+    /** The address range of a leaf: 2 GB, or 16 MB on 32-bit platforms. */
+    static const std::uintptr_t LEAF_SIZE = static_cast<std::uintptr_t> (1) << (sizeof (void*) >= 8 ? 31 : 24);
+
+    void*               m_raw;
+    std::atomic<int>    m_numSegments;
+};
+
+RelaxedSteps* LeafArena::steps = nullptr;
+
+namespace cookmem
+{
+template<>
+struct ArenaTraits<LeafArena>
+{
+    static const unsigned int flags = ARENA_THREAD_SAFE;
+};
+}
+
+/** A thread uses a leaf of the frame map that another one just added.  This needs ThreadSanitizer to fail. */
+static int
+test27 ()
+{
+    RelaxedSteps steps;
+    LeafArena::steps = &steps;
+    cookmem::SimpleGeneralMemContext<LeafArena> context;
+    void* first = nullptr;
+    void* second = nullptr;
+    std::thread firstThread ([&]
+    {
+        first = context.allocate (100000);
+        steps.set (3);
+    });
+    std::thread secondThread ([&]
+    {
+        steps.waitFor (1);
+        second = context.allocate (100000);
+    });
+    firstThread.join ();
+    secondThread.join ();
+    ASSERT_EQ (true, first != nullptr);
+    ASSERT_EQ (true, second != nullptr);
+    ASSERT_EQ (true, context.getSize (first) >= 100000);
+    ASSERT_EQ (true, context.getSize (second) >= 100000);
+    context.deallocate (first);
+    context.deallocate (second);
+    return 0;
+}
+#endif
+
 int
 main (int argc, const char* argv[])
 {
@@ -2014,6 +2140,9 @@ main (int argc, const char* argv[])
         test24 ();
         test25 ();
         test26 ();
+#if defined (__unix__) || defined (__APPLE__)
+        test27 ();
+#endif
     }
     catch (const unittest::UnitTestException& e)
     {
