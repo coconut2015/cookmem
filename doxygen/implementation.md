@@ -301,8 +301,11 @@ to count the memory, the pool would still resize segments with the function of
 the base class, and the count would be wrong.
 
 The logger sees a resized segment as if the memory was freed, its segment was
-released, a new segment was obtained, and memory was allocated in it.  It is told
-afterwards, when the memory may have moved, so it must not read the old addresses.
+released, a new segment was obtained, and memory was allocated in it.
+cookmem::MemPool tells it afterwards, when the memory may have moved, so it must not read
+the old addresses.  cookmem::GeneralMemPool tells it about the first two before the arena
+resizes the segment, since another thread can get the old address as soon as the memory moved.  If
+the arena fails, the old segment and allocation are logged again, as if they were new.
 
 ### Walking the Allocations
 
