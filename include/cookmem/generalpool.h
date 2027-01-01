@@ -585,9 +585,10 @@ public:
         }
         const std::uintptr_t entry = getUsedEntry (ptr);
         const size_type oldSize = checkSize (ptr, entry);
-        // Large memory gives back its unused frames when it is resized in place.
-        const size_type capacity = getCapacity (ptr, entry);
-        const bool isWasteful = getTag (entry) != TAG_LARGE && capacity > ALLOCATION_ALIGNMENT && size + m_overhead < capacity / 2;
+        // Large memory gives back its unused frames when it is resized in place, but not
+        // the first one.
+        const size_type capacity = getTag (entry) == TAG_LARGE ? SizeClasses::FRAME_SIZE : getCapacity (ptr, entry);
+        const bool isWasteful = capacity > ALLOCATION_ALIGNMENT && size + m_overhead < capacity / 2;
         if (!isWasteful && resizeUsed (ptr, entry, oldSize, size))
         {
             return ptr;
