@@ -48,6 +48,11 @@ Other Linux builds, each in a separate build directory:
 
 arm64 is tested only by CI, on native arm64 runners.
 
+FreeBSD is tested only by the FreeBSD workflow (`.github/workflows/freebsd.yml`), which
+does not run by itself: add the `freebsd` label to the PR, or once the workflow is on
+`master`, run `gh.exe workflow run freebsd.yml --ref <branch>`.  Do this from time to time,
+and for changes to system calls or threads.
+
 Before calling a change done, run the tests in Debug and Release with GCC
 and Clang on Linux x64 and i386, and with MSVC on x64 and Win32.  CI also
 runs arm64 builds and clang-cl on Windows.  Debug builds define

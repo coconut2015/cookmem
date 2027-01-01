@@ -1,0 +1,66 @@
+name: FreeBSD
+
+# Build and test on FreeBSD x64, in a virtual machine, since GitHub has no
+# FreeBSD runners.  It does not run for every change.
+#
+# Run it from the Actions tab or with
+#   gh workflow run freebsd.yml --ref <branch> -f release=15.2
+# or add the "freebsd" label to a pull request.  Manual runs need this file
+# on master.  Only the owner of the repository can start it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: FreeBSD release
+        type: choice
+        options: ['15.2', '14.5']
+        default: '15.2'
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+# Every label starts this workflow, and the job then checks which one it is.
+# With the label in the group, other labels do not cancel a test,
+# and with the user, neither do runs of others, which are skipped.
+concurrency:
+  group: freebsd-${{ github.ref }}-${{ inputs.release }}-${{ github.event.label.name }}-${{ github.triggering_actor }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # Only the owner of the repository can start it, or run it again.
+    if: >-
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' || github.event.label.name == 'freebsd')
+    name: FreeBSD ${{ inputs.release || '15.2' }} x64 ${{ matrix.config }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          # The directory is copied to the virtual machine.
+          persist-credentials: false
+
+      # Clang is the compiler of the system.
+      - name: Build and test
+        uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
+        with:
+          release: ${{ inputs.release || '15.2' }}
+          copyback: false
+          prepare: pkg install -y cmake
+          run: |
+            set -e
+            freebsd-version
+            c++ --version
+            cmake --version
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+            cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+            ctest --test-dir build --output-on-failure
