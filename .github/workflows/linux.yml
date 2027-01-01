@@ -53,3 +53,22 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  # Data races that cannot be seen in the results of a test.
+  thread-sanitizer:
+    name: ThreadSanitizer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-fsanitize=thread
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      # ThreadSanitizer itself crashes in test_generalcontext_fork, when a second
+      # thread calls fork ().  It may not know the addresses that randomization gives.
+      - name: Test
+        run: setarch -R ctest --test-dir build --output-on-failure --no-tests=error -R "general|GeneralMemContext|ThreadLocal" -E fork

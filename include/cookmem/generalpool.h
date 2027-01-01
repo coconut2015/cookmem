@@ -189,7 +189,8 @@ public:
     set (const void* ptr, std::uintptr_t value)
     {
         const std::uintptr_t frame = getFrame (ptr);
-        reinterpret_cast<Entry*> (m_root[frame >> LEAF_BITS].load (std::memory_order_relaxed))[frame & LEAF_MASK]
+        // Another thread may have just added the leaf, and its zeros must come first.
+        reinterpret_cast<Entry*> (m_root[frame >> LEAF_BITS].load (std::memory_order_acquire))[frame & LEAF_MASK]
             .store (value, std::memory_order_release);
     }
 
