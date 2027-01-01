@@ -15,7 +15,7 @@
  */
 
 // Tests fork () in a process with several threads that use a GeneralMemContext.
-#include <cookmem_mt.h>
+#include <cookmem.h>
 
 #if defined (__unix__) || defined (__APPLE__)
 
@@ -27,13 +27,56 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <mutex>
+#include <new>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "unittest.h"
+
+/** The number of blocks that the pools have from malloc () and calloc (). */
+static std::atomic<int> s_numBlocks (0);
+
+namespace std
+{
+static void*
+testMalloc (size_t size)
+{
+    void* ptr = malloc (size);
+    s_numBlocks += ptr != nullptr;
+    return ptr;
+}
+
+static void*
+testCalloc (size_t num, size_t size)
+{
+    void* ptr = calloc (num, size);
+    s_numBlocks += ptr != nullptr;
+    return ptr;
+}
+
+static void
+testFree (void* ptr)
+{
+    s_numBlocks -= ptr != nullptr;
+    free (ptr);
+}
+}
+
+// Everything else was included before, so this only changes the general pool.
+#define malloc testMalloc
+#define calloc testCalloc
+#define free testFree
+#include <cookmem_mt.h>
+#undef malloc
+#undef calloc
+#undef free
 
 #ifdef COOKMEM_TEST_COVERAGE
 extern "C" void
@@ -708,6 +751,60 @@ test12 ()
     return 0;
 }
 
+/**
+ * Use a new context.  The thread then forgets those that were destroyed, and only keeps
+ * what belongs to this one.
+ */
+static void
+useOtherContext (cookmem::MmapArena& arena)
+{
+    Context context (arena);
+    context.deallocate (context.allocate (100));
+}
+
+// Destroying a context in the child process frees all that belongs to it, although a
+// thread that the child process does not have used it.
+int
+test13 ()
+{
+    cookmem::MmapArena arena;
+    for (bool isUsedHere : { false, true })
+    {
+        useOtherContext (arena);
+        const int numBefore = s_numBlocks.load ();
+        Context* context = new Context (arena);
+        {
+            std::atomic<bool> isReady (false);
+            Workers workers (1, [context, &isReady] (unsigned int)
+            {
+                if (!isReady.load ())
+                {
+                    context->deallocate (context->allocate (100));
+                    isReady = true;
+                }
+                std::this_thread::sleep_for (std::chrono::milliseconds (1));
+            });
+            while (!isReady.load ())
+            {
+                std::this_thread::yield ();
+            }
+            if (isUsedHere)
+            {
+                context->deallocate (context->allocate (100));
+            }
+            runChild ([&arena, context, numBefore] ()
+            {
+                delete context;
+                useOtherContext (arena);
+                // Only the entry of the lost thread is left, which nothing can find.
+                ASSERT_EQ (numBefore + 1, s_numBlocks.load ());
+            });
+        }
+        delete context;
+    }
+    return 0;
+}
+
 int
 main ()
 {
@@ -727,6 +824,7 @@ main ()
         test10 ();
         test11 ();
         test12 ();
+        test13 ();
     }
     catch (const unittest::UnitTestException& e)
     {

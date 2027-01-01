@@ -1727,6 +1727,8 @@ private:
             }
             addParkedCache (cache);
         }
+        // Those threads can never release the link.  Only the pool and this thread can.
+        m_link->numUsers.store (used != nullptr ? 2 : 1, std::memory_order_relaxed);
     }
 
     // -- thread caches -------------------------------------------------------
