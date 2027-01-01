@@ -85,9 +85,10 @@ Requirements
 
 * A C++11 compiler.  CookMem is tested with GCC and Clang on Linux (x64,
   i386 and arm64), and with Visual Studio 2022 (MSVC and clang-cl) on
-  Windows (x64 and Win32).  With C++17, `cookmem::MemResource` also provides
-  a `std::pmr::memory_resource` for the `std::pmr` containers.  Building its
-  test and example needs C++17 with `<memory_resource>`.
+  Windows (x64 and Win32).  From time to time, it is also tested with Clang on
+  macOS (arm64) and FreeBSD (x64).  With C++17, `cookmem::MemResource` also
+  provides a `std::pmr::memory_resource` for the `std::pmr` containers.
+  Building its test and example needs C++17 with `<memory_resource>`.
 * [CMake](https://cmake.org/) 3.14 or later, to use the `cookmem::cookmem`
   target or to build the tests, examples and documentation.  CMake is not
   needed to use the headers directly.  See
