@@ -434,6 +434,24 @@ test4 ()
     ASSERT_EQ (true, context.getFootprint () < 5000000);
     // But not if the block has the same size.
     ASSERT_EQ (ptr, context.reallocate (ptr, 9));
+    // Large memory does not keep a frame for a few bytes.
+    context.releaseAll ();
+    for (int i = 0; i < 1000; ++i)
+    {
+        char* chars = static_cast<char*> (context.allocate (40000));
+        chars[99] = 'x';
+        chars = static_cast<char*> (context.reallocate (chars, 100));
+        ASSERT_EQ ('x', chars[99]);
+        ASSERT_EQ (true, context.getSize (chars) < 200);
+    }
+    context.releaseEmptySegments ();
+    ASSERT_EQ (true, context.getFootprint () < 5000000);
+    // It stays in place if at least half of the frame is used.
+    ptr = context.allocate (40000);
+    ASSERT_EQ (ptr, context.reallocate (ptr, 8192));
+    void* moved = context.reallocate (ptr, 8191);
+    ASSERT_EQ (true, moved != nullptr);
+    ASSERT_NE (ptr, moved);
 
     // Large memory grows in place if there is free memory after it, and gives it
     // back when it shrinks.
@@ -465,6 +483,16 @@ test4 ()
         ASSERT_EQ (true, context.reallocate (ptr, 1000000) == nullptr);
         ASSERT_EQ (true, context.contains (ptr, true));
     }
+    context.setFootprintLimit (0);
+    context.releaseAll ();
+    ptr = context.allocate (40000);
+    context.setFootprintLimit (1);
+    while (context.allocate (100) != nullptr)
+    {
+    }
+    ASSERT_EQ (ptr, context.reallocate (ptr, 100));
+    ASSERT_EQ ((std::size_t) 16384, context.getSize (ptr));
+    context.validate ();
 
     // Memory that grows by small steps is not copied each time.
     ASSERT_EQ (true, countMoves<cookmem::MmapArena> (cookmem::GeneralMemPool<cookmem::MmapArena>::MIN_DIRECT_SIZE) < 100);
