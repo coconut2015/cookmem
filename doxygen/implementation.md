@@ -25,7 +25,8 @@ CookMem is split into layers that are combined through templates:
 * A **memory context** (cookmem::MemContext, cookmem::SimpleMemContext,
   cookmem::CachedMemContext, cookmem::GeneralMemContext) owns or references an
   arena, has a logger, and exposes the pool to users.
-* A **logger** (cookmem::NoActionMemLogger, cookmem::StatsLogger) receives
+* A **logger** (cookmem::NoActionMemLogger, cookmem::StatsLogger,
+  cookmem::GeneralStatsLogger) receives
   every allocation, deallocation, segment and error event.
 * cookmem::Allocator adapts a context to the STL allocator interface, and
   cookmem::MemResource to `std::pmr::memory_resource` (C++17).
@@ -558,6 +559,32 @@ blocks are not used again, since a thread could have been changing its cache.
 on 32-bit platforms.  `deallocate ()` reports a double free if it finds this.  If it was
 overwritten, the bitmap shows the error when the block goes back to its slab.  With
 padding, the exact size is stored at the end of the block.
+
+### Logging with Several Threads
+
+cookmem::GeneralMemPool has one logger with a mutex, so a logger does not need to be
+thread-safe.  But every allocation then needs this mutex.  With the flag
+`LOGGER_THREAD_SAFE` in cookmem::LoggerTraits, allocations, reallocations and
+deallocations are logged without it.  Segments, trimming passes and errors are still
+logged with the mutex: they are rare, and a logger can handle them without own locks,
+which would be a problem after `fork ()`.
+
+In both cases, the events of the same memory are in order.  Memory is logged as freed
+before another thread can get it, and as allocated before the caller gets it.
+
+cookmem::GeneralStatsLogger has this flag.  It has 64 sets of atomic counters, and each
+thread uses one of them, so an allocation usually only writes to memory that no other
+thread writes to.  `getStats ()` adds them up.  The current size is the difference of all
+bytes allocated and freed, so memory can be freed by another thread.
+
+The peak needs the sum at every moment, which would be a counter that all threads change.
+Instead, each thread only changes this counter when one of its totals passes a multiple
+of 16 KB.  This is rare for small allocations, and the peak is off by less than 16 KB for
+each set of counters.
+
+When the last segment is freed, what is still allocated is counted as freed, as in
+cookmem::StatsLogger.  No thread can log an allocation at that time: a new segment is
+logged first, which waits for the mutex.
 
 ### dlmalloc Features That Are Not Implemented
 

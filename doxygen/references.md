@@ -30,6 +30,7 @@ allows the functions to be inlined.
 
 * cookmem::NoActionMemLogger - Does nothing, except that it throws cookmem::Exception for memory errors.
 * cookmem::StatsLogger - Gathers statistics on memory allocations, mostly for debugging.
+* cookmem::GeneralStatsLogger - The same for a cookmem::GeneralMemContext, without making threads wait for each other.  It is in `cookmem_mt.h`, not in `cookmem.h`.
 
 #### Memory Pool
 

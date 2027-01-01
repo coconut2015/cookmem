@@ -20,5 +20,6 @@
 // time.  It is separate, since it needs the C++ thread library.
 #include "cookmem.h"
 #include "cookmem/generalcontext.h"
+#include "cookmem/generallogger.h"
 
 #endif  // COOK_MEM_MT_H

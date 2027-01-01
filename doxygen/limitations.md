@@ -24,8 +24,9 @@ cookmem::GeneralMemContext has these limits:
 * A pointer into the middle of a small block is only reported in debug builds.
 * If a thread ends without running thread-local destructors, its cache stays in use
   until the context is destroyed, or `releaseAll ()` is called.
-* Any logger other than cookmem::NoActionMemLogger is locked for every call, so
-  threads then wait for each other.
+* A logger is locked for every call, so threads then wait for each other.  This does not
+  apply to cookmem::NoActionMemLogger, and a logger with the flag `LOGGER_THREAD_SAFE`,
+  such as cookmem::GeneralStatsLogger, is not locked for allocations and deallocations.
 * Its own tables come from `malloc ()`, not from the arena, and do not count for the
   footprint.
 * On Linux and macOS, a child process can use the context after `fork ()`.  POSIX does not
@@ -47,7 +48,10 @@ cookmem::GeneralMemContext has these limits:
   count as existing.  If it uses such a stack for other data, for example for a new
   thread, it must not call `fork ()` again.  Contexts elsewhere do not have this problem.
 * An arena with locks of its own must handle `fork ()` itself, and so must a logger that
-  uses a lock in its constructor or destructor.
+  uses a lock in its constructor or destructor, or that has locks of its own because it
+  is thread-safe.
+* After `fork ()`, the numbers of a cookmem::GeneralStatsLogger in the child process can be
+  slightly wrong, since other threads can have been counting an allocation just then.
 * With an arena whose memory stays shared after `fork ()`, such as an `MmapArena` with
   `MAP_SHARED`, only one of the processes can use the context after that.
 * On 64-bit platforms, a custom arena must return segments with addresses of at most 48

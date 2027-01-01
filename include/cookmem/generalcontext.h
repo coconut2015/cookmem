@@ -52,7 +52,8 @@ namespace cookmem
  * use the same pointer without synchronization.
  *
  * With a logger other than NoActionMemLogger, every call locks the logger, so
- * threads then wait for each other.
+ * threads then wait for each other.  A logger with the flag LOGGER_THREAD_SAFE, such as
+ * GeneralStatsLogger, is not locked for allocations and deallocations.
  *
  * @tparam  Arena
  *          the memory arena.  If it does not have the flag ARENA_THREAD_SAFE, the
@@ -317,7 +318,8 @@ public:
 
     /**
      * Call a visitor function for the logger, while no other thread uses it.  There
-     * is only one.
+     * is only one.  If it has the flag LOGGER_THREAD_SAFE, other threads can still log
+     * allocations and deallocations.
      *
      * @param   visitor
      *          called as visitor (logger).  It must not use this context.
