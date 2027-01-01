@@ -307,6 +307,13 @@ test3 ()
     ASSERT_EQ (true,
                throwsBadAlloc (allocator,
                                (std::numeric_limits<IntAllocator::size_type>::max) ()));
+    // The number of bytes would wrap around to 0, or to a small one.
+    ASSERT_EQ (true,
+               throwsBadAlloc (allocator,
+                               (std::numeric_limits<IntAllocator::size_type>::max) () / sizeof (int) + 1));
+    ASSERT_EQ (true,
+               throwsBadAlloc (allocator,
+                               (std::numeric_limits<IntAllocator::size_type>::max) () / sizeof (int) + 2));
     return 0;
 }
 

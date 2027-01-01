@@ -2111,6 +2111,166 @@ test27 ()
 }
 #endif
 
+/** An arena that can fail. */
+class FailingArena
+{
+public:
+    bool    isFailing = false;
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        if (isFailing)
+        {
+            // Arenas can round the size up before they fail.
+            size += 4096;
+            return nullptr;
+        }
+        return m_arena.getSegment (size);
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size) { return m_arena.freeSegment (ptr, size); }
+
+    void*
+    resizeSegment (void* ptr, std::size_t oldSize, std::size_t newSize)
+    {
+        void* segment = getSegment (newSize);
+        if (segment != nullptr)
+        {
+            std::memcpy (segment, ptr, oldSize);
+            m_arena.freeSegment (ptr, oldSize);
+        }
+        return segment;
+    }
+
+    void
+    releaseAll () { }
+
+private:
+    cookmem::MmapArena  m_arena;
+};
+
+namespace cookmem
+{
+template<>
+struct ArenaTraits<FailingArena>
+{
+    static const unsigned int flags = ARENA_RESIZE;
+};
+}
+
+/** Requests that fail in the arena do not use up the footprint limit. */
+static int
+test28 ()
+{
+    const std::size_t MB = 1024 * 1024;
+    FailingArena arena;
+    cookmem::GeneralMemContext<FailingArena> context (arena);
+    context.setFootprintLimit (32 * MB);
+    arena.isFailing = true;
+    for (int i = 0; i < 10; ++i)
+    {
+        ASSERT_EQ (true, context.allocate (100) == nullptr);
+        ASSERT_EQ (true, context.allocate (8 * MB) == nullptr);
+    }
+    ASSERT_EQ ((std::size_t) 0, context.getFootprint ());
+    arena.isFailing = false;
+    void* ptr = context.allocate (16 * MB);
+    ASSERT_EQ (true, ptr != nullptr);
+
+    // The same for a segment that cannot be resized.
+    arena.isFailing = true;
+    for (int i = 0; i < 10; ++i)
+    {
+        ASSERT_EQ (true, context.reallocate (ptr, 24 * MB) == nullptr);
+    }
+    arena.isFailing = false;
+    // The segment still counts.
+    ASSERT_EQ (true, context.allocate (20 * MB) == nullptr);
+    ptr = context.reallocate (ptr, 24 * MB);
+    ASSERT_EQ (true, ptr != nullptr);
+    ASSERT_EQ (true, context.getFootprint () <= 32 * MB);
+    context.deallocate (ptr);
+    return 0;
+}
+
+struct BaseA
+{
+    virtual ~BaseA () noexcept (false) {}
+    int a = 1;
+};
+
+struct BaseB
+{
+    virtual ~BaseB () noexcept (false) {}
+    int b = 2;
+};
+
+/** A BaseB* points into the object, and the destructor throws. */
+struct alignas (256) Derived : public BaseA, public BaseB
+{
+    ~Derived () noexcept (false)
+    {
+        if (value != 0)
+        {
+            throw value;
+        }
+    }
+
+    int  value = 1;
+    char data[300];
+};
+
+/** Objects and allocators with a large alignment, and destructors that throw. */
+static int
+test29 ()
+{
+    Context context (4);
+    Derived* ptrs[10];
+    for (Derived*& ptr : ptrs)
+    {
+        ptr = context.create<Derived> ();
+        ASSERT_EQ ((std::uintptr_t) 0, reinterpret_cast<std::uintptr_t> (ptr) % alignof (Derived));
+    }
+    ASSERT_EQ ((std::size_t) 10, countAllocations (context));
+    int numThrown = 0;
+    for (Derived* ptr : ptrs)
+    {
+        BaseB* base = ptr;
+        ASSERT_EQ (true, static_cast<void*> (base) != static_cast<void*> (ptr));
+        try
+        {
+            context.destroy (base);
+        }
+        catch (int)
+        {
+            ++numThrown;
+        }
+    }
+    ASSERT_EQ (10, numThrown);
+    ASSERT_EQ ((std::size_t) 0, countAllocations (context));
+
+    struct alignas (256) Aligned
+    {
+        char data[256];
+    };
+    typedef cookmem::Allocator<Aligned, cookmem::MemContextProvider<Context>> AlignedAllocator;
+    AlignedAllocator allocator (context);
+    Aligned* blocks[10];
+    for (Aligned*& block : blocks)
+    {
+        block = allocator.allocate (1);
+        ASSERT_EQ ((std::uintptr_t) 0, reinterpret_cast<std::uintptr_t> (block) % alignof (Aligned));
+    }
+    for (Aligned* block : blocks)
+    {
+        allocator.deallocate (block, 1);
+    }
+    context.validate ();
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -2147,6 +2307,8 @@ main (int argc, const char* argv[])
 #if defined (__unix__) || defined (__APPLE__)
         test27 ();
 #endif
+        test28 ();
+        test29 ();
     }
     catch (const unittest::UnitTestException& e)
     {
