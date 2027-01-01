@@ -32,6 +32,10 @@
 
 #if defined (__unix__) || defined (__APPLE__)
 #include <sys/mman.h>
+#ifndef MAP_NORESERVE
+// FreeBSD does not have it.
+#define MAP_NORESERVE 0
+#endif
 #endif
 
 #include "unittest.h"
