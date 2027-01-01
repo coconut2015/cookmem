@@ -24,9 +24,10 @@ cookmem::GeneralMemContext has these limits:
 * A pointer into the middle of a small block is only reported in debug builds.
 * If a thread ends without running thread-local destructors, its cache stays in use
   until the context is destroyed, or `releaseAll ()` is called.
-* A logger is locked for every call, so threads then wait for each other.  This does not
-  apply to cookmem::NoActionMemLogger, and a logger with the flag `LOGGER_THREAD_SAFE`,
-  such as cookmem::GeneralStatsLogger, is not locked for allocations and deallocations.
+* A logger is locked for every call, so threads then wait for each other.  A logger with
+  the flag `LOGGER_NO_ACTION`, such as cookmem::NoActionMemLogger, is only locked for
+  errors.  One with the flag `LOGGER_THREAD_SAFE`, such as cookmem::GeneralStatsLogger, is
+  not locked for allocations and deallocations.
 * Its own tables come from `malloc ()`, not from the arena, and do not count for the
   footprint.
 * On Linux and macOS, a child process can use the context after `fork ()`.  POSIX does not

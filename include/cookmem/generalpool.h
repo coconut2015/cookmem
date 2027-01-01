@@ -322,9 +322,10 @@ getLowestBit (std::uint32_t value)
  * time.  As usual, two threads must not use the same pointer without
  * synchronization.
  *
- * With a logger other than NoActionMemLogger, every call locks the logger.  This is
- * meant for debugging and statistics, since threads then wait for each other.  A logger
- * with the flag LOGGER_THREAD_SAFE is not locked for allocations and deallocations.
+ * Every call locks the logger.  This is meant for debugging and statistics, since threads
+ * then wait for each other.  A logger with the flag LOGGER_THREAD_SAFE is not locked for
+ * allocations and deallocations.  One with the flag LOGGER_NO_ACTION, such as
+ * NoActionMemLogger, is only used for errors.
  *
  * Most programs use it through a GeneralMemContext.
  *
@@ -1068,8 +1069,8 @@ private:
     typedef std::chrono::steady_clock   Clock;
     typedef std::integral_constant<bool, (ArenaTraits<Arena>::flags & ARENA_RESIZE) != 0> CanResize;
 
-    /** Whether there is a logger that does something. */
-    static const bool           LOGGING = !std::is_same<Logger, NoActionMemLogger>::value;
+    /** Whether the logger does something other than handling errors. */
+    static const bool           LOGGING = (LoggerTraits<Logger>::flags & LOGGER_NO_ACTION) == 0;
     /** At least the size of a cache line, or of two that are fetched together. */
     static const size_type      CACHE_LINE = 128;
     /** The largest request, which leaves room to round it up. */
