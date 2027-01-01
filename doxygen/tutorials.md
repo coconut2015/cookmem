@@ -220,7 +220,21 @@ cookmem::StatsLogger gathers statistics on allocations and memory segments:
 counts, current and peak sizes, and how the allocations were satisfied.  Use
 it as the logger of a memory context and read the statistics with
 `getLogger ().getStats ()`.  With cookmem::GeneralMemContext, use `forEachLogger ()`,
-which locks the logger, so its visitor must not use the context.  The default logger,
+which locks the logger, so its visitor must not use the context.  If several threads
+allocate memory often, use cookmem::GeneralStatsLogger there:
+
+    cookmem::SimpleGeneralMemContext<cookmem::MmapArena, cookmem::GeneralStatsLogger> memCtx;
+    ...
+    memCtx.forEachLogger ([] (const cookmem::GeneralStatsLogger& logger)
+    {
+        logger.getStats ().printStats ();
+    });
+
+It has counters for each thread, so threads do not wait for each other.  Only the peak
+number of allocated bytes is not exact: it can be off by up to 16 KB for each thread.
+Your own logger can also work without a lock (see cookmem::LoggerTraits).
+
+The default logger,
 cookmem::NoActionMemLogger, does nothing, so the statistics cost nothing unless you ask
 for them.
 

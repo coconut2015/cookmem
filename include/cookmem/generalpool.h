@@ -323,7 +323,8 @@ getLowestBit (std::uint32_t value)
  * synchronization.
  *
  * With a logger other than NoActionMemLogger, every call locks the logger.  This is
- * meant for debugging and statistics, since threads then wait for each other.
+ * meant for debugging and statistics, since threads then wait for each other.  A logger
+ * with the flag LOGGER_THREAD_SAFE is not locked for allocations and deallocations.
  *
  * Most programs use it through a GeneralMemContext.
  *
@@ -1001,7 +1002,9 @@ public:
     }
 
     /**
-     * Call a visitor function for the logger, while no other thread uses it.
+     * Call a visitor function for the logger, while no other thread uses it.  If the
+     * logger has the flag LOGGER_THREAD_SAFE, other threads can still log allocations
+     * and deallocations.
      *
      * @param   visitor
      *          called as visitor (logger).  It must not use this pool.
@@ -1523,6 +1526,36 @@ private:
 
     // -- logging -------------------------------------------------------------
 
+    /** Locks the logger to log an allocation, unless it has the flag LOGGER_THREAD_SAFE. */
+    class AllocationLogLock
+    {
+    public:
+        explicit AllocationLogLock (OwnedLock& mutex)
+        : m_mutex (mutex)
+        {
+            if (!IS_THREAD_SAFE)
+            {
+                m_mutex.lock ();
+            }
+        }
+
+        ~AllocationLogLock ()
+        {
+            if (!IS_THREAD_SAFE)
+            {
+                m_mutex.unlock ();
+            }
+        }
+
+        AllocationLogLock (const AllocationLogLock&) = delete;
+        AllocationLogLock& operator= (const AllocationLogLock&) = delete;
+
+    private:
+        static const bool   IS_THREAD_SAFE = (LoggerTraits<Logger>::flags & LOGGER_THREAD_SAFE) != 0;
+
+        OwnedLock&          m_mutex;
+    };
+
     T*
     finishAllocation (void* ptr, size_type size, MemAllocType_et type)
     {
@@ -1544,7 +1577,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<OwnedLock> lock (m_logMutex);
+            AllocationLogLock lock (m_logMutex);
             m_logger.logAllocation (ptr, size, ptr == nullptr ? MEM_ALLOC_BIG : type);
         }
     }
@@ -1554,7 +1587,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<OwnedLock> lock (m_logMutex);
+            AllocationLogLock lock (m_logMutex);
             m_logger.logDeallocation (ptr, size);
         }
     }
@@ -1564,7 +1597,7 @@ private:
     {
         if (LOGGING)
         {
-            std::lock_guard<OwnedLock> lock (m_logMutex);
+            AllocationLogLock lock (m_logMutex);
             m_logger.logReallocation (ptr, oldSize, newSize);
         }
     }

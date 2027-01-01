@@ -279,6 +279,13 @@ target_link_libraries(test_generalcontext Threads::Threads)
 add_test(NAME test_generalcontext
 	COMMAND test_generalcontext)
 
+# .. test_generallogger
+add_executable(test_generallogger
+	tests/test_generallogger.cpp)
+target_link_libraries(test_generallogger Threads::Threads)
+add_test(NAME test_generallogger
+	COMMAND test_generallogger)
+
 # .. test_mmaparena
 add_executable(test_mmaparena
 	tests/test_mmaparena.cpp)

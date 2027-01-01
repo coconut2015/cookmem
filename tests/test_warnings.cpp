@@ -101,15 +101,21 @@ test3 ()
 {
     cookmem::SimpleGeneralMemContext<> memCtx;
     cookmem::SimpleGeneralMemContext<cookmem::MmapArena, cookmem::StatsLogger> statsCtx (cookmem::MAX_PADDING_SIZE);
+    cookmem::SimpleGeneralMemContext<cookmem::MmapArena, cookmem::GeneralStatsLogger> generalStatsCtx;
     for (std::size_t size = 1; size < 3000000; size = size * 3)
     {
         memCtx.deallocate (memCtx.reallocate (memCtx.allocate (size), size * 2));
         statsCtx.deallocate (statsCtx.reallocate (statsCtx.allocate (size), size * 2));
+        generalStatsCtx.deallocate (generalStatsCtx.reallocate (generalStatsCtx.allocate (size), size * 2));
     }
     memCtx.destroy (memCtx.create<int> (7));
     memCtx.validate ();
     statsCtx.validate ();
     memCtx.releaseAll ();
+    generalStatsCtx.forEachLogger ([] (const cookmem::GeneralStatsLogger& logger)
+    {
+        ASSERT_EQ (std::size_t (0), logger.getStats ().getCurrentAllocated ());
+    });
     return 0;
 }
 

@@ -215,7 +215,8 @@ build, for each context separately:
   memory was reused in between.
 * `forEachAllocation ()` lists the allocations that were never freed, for
   example at the end of each request.
-* cookmem::StatsLogger gathers allocation statistics.
+* cookmem::StatsLogger gathers allocation statistics.  cookmem::GeneralStatsLogger does
+  this for a cookmem::GeneralMemContext without making threads wait for each other.
 
 CookMem is not a Valgrind replacement: it catches fewer kinds of errors, but
 it runs where Valgrind cannot.  See

@@ -211,7 +211,12 @@ test2 ()
 {
     cookmem::MmapArena mmapArena;
     SharedCachedArena arena (mmapArena);
-    cookmem::GeneralMemContext<SharedCachedArena, cookmem::StatsLogger> context (arena, 8);
+    {
+        cookmem::GeneralMemContext<SharedCachedArena, cookmem::StatsLogger> context (arena, 8);
+        testContext (context, 50);
+    }
+    // This logger is not locked for allocations.
+    cookmem::GeneralMemContext<SharedCachedArena, cookmem::GeneralStatsLogger> context (arena);
     testContext (context, 50);
     return 0;
 }

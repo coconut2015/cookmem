@@ -178,6 +178,49 @@ public:
 };
 
 /**
+ * Features of a logger beyond the functions of MemLogger.  They are bit flags for
+ * LoggerTraits::flags.
+ */
+enum LoggerFlags
+{
+    /** Only the functions of MemLogger. */
+    LOGGER_DEFAULT = 0,
+    /**
+     * Several threads can call logAllocation (), logReallocation () and
+     * logDeallocation () at the same time, also while another thread calls one of the
+     * other functions.  A GeneralMemContext then calls these three without a lock.
+     * Without this flag, it locks the logger for every call.
+     *
+     * The other functions, which are called much less often, are always locked.
+     */
+    LOGGER_THREAD_SAFE = 1
+};
+
+/**
+ * The features of a logger type.  Without a specialization, a logger only needs the
+ * functions of MemLogger.
+ *
+ * As with ArenaTraits, the flags are not inherited, since a derived class may replace
+ * functions.  If these are thread-safe too, it can use the same flags:
+ *
+ *     template<>
+ *     struct cookmem::LoggerTraits<MyLogger> : cookmem::LoggerTraits<cookmem::GeneralStatsLogger>
+ *     {
+ *     };
+ *
+ * The specialization must come before the first memory context that uses the logger.
+ *
+ * @tparam  Logger
+ *          the logger.
+ */
+template<class Logger>
+struct LoggerTraits
+{
+    /** A combination of LoggerFlags. */
+    static const unsigned int flags = LOGGER_DEFAULT;
+};
+
+/**
  * A very simple MemLogger that does mostly nothing.
  *
  * This class implements the interface of MemLogger without explicitly
