@@ -68,7 +68,8 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      # ThreadSanitizer itself crashes in test_generalcontext_fork, when a second
-      # thread calls fork ().  It may not know the addresses that randomization gives.
+      # test_generalcontext_fork is left out, since ThreadSanitizer does not support new
+      # threads in the child process of a program with several threads.
+      # setarch turns off address randomization, which ThreadSanitizer may not support.
       - name: Test
         run: setarch -R ctest --test-dir build --output-on-failure --no-tests=error -R "general|GeneralMemContext|ThreadLocal" -E fork
