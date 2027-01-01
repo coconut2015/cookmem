@@ -1727,6 +1727,260 @@ test24 ()
     return 0;
 }
 
+/** A logger that checks that memory in use is in a segment, and never overlaps. */
+class TrackingLogger : public cookmem::NoActionMemLogger
+{
+public:
+    typedef std::map<const char*, std::size_t>  Ranges;
+
+    Ranges      allocations;
+    Ranges      segments;
+    int         numErrors = 0;
+
+    void
+    logGetSegment (void* segment, std::size_t size)
+    {
+        if (segment != nullptr)
+        {
+            add (segments, segment, size);
+        }
+    }
+
+    void
+    logFreeSegment (void* segment, std::size_t size) { remove (segments, segment, size); }
+
+    void
+    logAllocation (void* ptr, std::size_t size, cookmem::MemAllocType_et)
+    {
+        if (ptr != nullptr)
+        {
+            const std::uintptr_t start = toNumber (static_cast<const char*> (ptr));
+            Ranges::iterator it = segments.upper_bound (static_cast<const char*> (ptr));
+            if (it == segments.begin () ||
+                start + size > toNumber ((--it)->first) + it->second)
+            {
+                ++numErrors;
+            }
+            add (allocations, ptr, size);
+        }
+    }
+
+    void
+    logReallocation (void* ptr, std::size_t oldSize, std::size_t newSize)
+    {
+        remove (allocations, ptr, oldSize);
+        add (allocations, ptr, newSize);
+    }
+
+    void
+    logDeallocation (void* ptr, std::size_t size)
+    {
+        if (ptr != nullptr)
+        {
+            remove (allocations, ptr, size);
+        }
+    }
+
+private:
+    static std::uintptr_t
+    toNumber (const char* ptr) { return reinterpret_cast<std::uintptr_t> (ptr); }
+
+    void
+    add (Ranges& ranges, void* ptr, std::size_t size)
+    {
+        const char* start = static_cast<const char*> (ptr);
+        const Ranges::iterator next = ranges.lower_bound (start);
+        if (next != ranges.end () &&
+            toNumber (next->first) - toNumber (start) < size)
+        {
+            ++numErrors;
+        }
+        if (next != ranges.begin ())
+        {
+            Ranges::iterator prev = next;
+            --prev;
+            if (toNumber (start) - toNumber (prev->first) < prev->second)
+            {
+                ++numErrors;
+            }
+        }
+        ranges[start] = size;
+    }
+
+    void
+    remove (Ranges& ranges, void* ptr, std::size_t size)
+    {
+        const Ranges::iterator it = ranges.find (static_cast<const char*> (ptr));
+        if (it == ranges.end () || it->second != size)
+        {
+            ++numErrors;
+            return;
+        }
+        ranges.erase (it);
+    }
+};
+
+/** An arena that moves segments, and then gives the old address to the next caller. */
+class MovingArena
+{
+public:
+    /** Whether resizeSegment () fails. */
+    bool                    isFailing = false;
+    /** Called by resizeSegment () after the segment moved. */
+    std::function<void ()>  onMoved;
+
+    void*
+    getSegment (std::size_t& size)
+    {
+        if (m_old != nullptr && size == m_oldSize)
+        {
+            void* segment = m_old;
+            m_old = nullptr;
+            return segment;
+        }
+        return m_arena.getSegment (size);
+    }
+
+    bool
+    freeSegment (void* ptr, std::size_t size) { return m_arena.freeSegment (ptr, size); }
+
+    void*
+    resizeSegment (void* ptr, std::size_t oldSize, std::size_t newSize)
+    {
+        void* segment = isFailing ? nullptr : m_arena.getSegment (newSize);
+        if (segment == nullptr)
+        {
+            return nullptr;
+        }
+        std::memcpy (segment, ptr, oldSize);
+        m_old = ptr;
+        m_oldSize = oldSize;
+        onMoved ();
+        return segment;
+    }
+
+    void
+    releaseAll () { }
+
+private:
+    cookmem::MmapArena  m_arena;
+    void*               m_old = nullptr;
+    std::size_t         m_oldSize = 0;
+};
+
+namespace cookmem
+{
+template<>
+struct ArenaTraits<MovingArena>
+{
+    // The tests never use it from two threads at once.
+    static const unsigned int flags = ARENA_RESIZE | ARENA_THREAD_SAFE;
+};
+}
+
+/** Memory that moves is logged as freed before another thread can get its address. */
+static int
+test25 ()
+{
+    for (int padding = 0; padding < 2; ++padding)
+    {
+        MovingArena arena;
+        cookmem::GeneralMemContext<MovingArena, TrackingLogger> context (arena, static_cast<std::uint8_t> (padding));
+        const auto check = [&] (std::size_t numAllocations)
+        {
+            context.forEachLogger ([&] (TrackingLogger& logger)
+            {
+                ASSERT_EQ (0, logger.numErrors);
+                ASSERT_EQ (numAllocations, logger.allocations.size ());
+                ASSERT_EQ (numAllocations, logger.segments.size ());
+            });
+        };
+        char* ptr = static_cast<char*> (context.allocate (5000000));
+        ASSERT_EQ (true, ptr != nullptr);
+        ptr[4999999] = 'x';
+        void* other = nullptr;
+        arena.onMoved = [&]
+        {
+            runThread ([&] { other = context.allocate (5000000); });
+        };
+        char* moved = static_cast<char*> (context.reallocate (ptr, 9000000));
+        ASSERT_EQ (true, moved != nullptr);
+        ASSERT_EQ ('x', moved[4999999]);
+        ASSERT_EQ (true, other == ptr);
+        check (2);
+
+        // If the arena cannot resize the segment, it is logged as in use again.
+        arena.isFailing = true;
+        ptr = static_cast<char*> (context.reallocate (moved, 15000000));
+        ASSERT_EQ (true, ptr != nullptr);
+        ASSERT_EQ ('x', ptr[4999999]);
+        check (2);
+        // Now there is no memory for a copy either.
+        context.setFootprintLimit (context.getFootprint ());
+        ASSERT_EQ (true, context.reallocate (ptr, 25000000) == nullptr);
+        check (2);
+        ASSERT_EQ ('x', ptr[4999999]);
+        context.deallocate (ptr);
+        context.deallocate (other);
+        check (0);
+    }
+    return 0;
+}
+
+/** A logger that lets a test run a function while memory is resized in place. */
+class CallbackLogger : public cookmem::NoActionMemLogger
+{
+public:
+    std::function<void ()>  onReallocation;
+
+    void
+    logReallocation (void*, std::size_t, std::size_t) { onReallocation (); }
+};
+
+/** Large memory that shrinks is logged before another thread can get the rest. */
+static int
+test26 ()
+{
+    cookmem::SimpleGeneralMemContext<cookmem::MmapArena, CallbackLogger> context;
+    char* ptr = static_cast<char*> (context.allocate (400000));
+    ASSERT_EQ (true, ptr != nullptr);
+    void* other = nullptr;
+    std::thread thread;
+    bool isRestUsed = false;
+    context.forEachLogger ([&] (CallbackLogger& logger)
+    {
+        logger.onReallocation = [&]
+        {
+            // The other thread waits for a lock until this function returns, but it could
+            // already have the memory.
+            std::atomic<bool> isStarted (false);
+            thread = std::thread ([&]
+            {
+                isStarted = true;
+                other = context.allocate (300000);
+            });
+            while (!isStarted)
+            {
+                std::this_thread::yield ();
+            }
+            char* rest = ptr + context.getSize (ptr);
+            for (int i = 0; i < 100 && !isRestUsed; ++i)
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (1));
+                isRestUsed = context.getSize (rest) != 0;
+            }
+        };
+    });
+    const bool isResized = context.resizeInPlace (ptr, 40000);
+    thread.join ();
+    ASSERT_EQ (true, isResized);
+    ASSERT_EQ (false, isRestUsed);
+    ASSERT_EQ (true, other != nullptr);
+    context.deallocate (ptr);
+    context.deallocate (other);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -1758,6 +2012,8 @@ main (int argc, const char* argv[])
         test22 ();
         test23 ();
         test24 ();
+        test25 ();
+        test26 ();
     }
     catch (const unittest::UnitTestException& e)
     {

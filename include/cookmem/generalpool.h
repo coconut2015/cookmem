@@ -2544,6 +2544,9 @@ private:
             m_frameMap.set (oldBase, 0);
             m_heaps[0].directSpans.remove (span);
         }
+        // It is also logged before this, as if the memory was freed.
+        logDeallocation (oldBase, oldSize);
+        logFreeSegment (oldRaw, oldRawSize);
         void* newRaw = arena.resizeSegment (oldRaw, oldRawSize, newRawSize);
         bool isUsable;
         {
@@ -2566,17 +2569,17 @@ private:
                 m_heaps[0].directSpans.add (span);
             }
         }
+        logGetSegment (span->raw, span->rawSize);
         if (!isUsable)
         {
             reportError (oldBase, MEM_ERROR_GENERAL, "the arena moved a segment to an address above 48 bits", __FILE__, __LINE__);
         }
         if (newRaw == nullptr)
         {
+            // The memory did not change.
+            logAllocation (oldBase, oldSize, MEM_ALLOC_ARENA);
             return nullptr;
         }
-        logDeallocation (oldBase, oldSize);
-        logFreeSegment (oldRaw, oldRawSize);
-        logGetSegment (newRaw, newRawSize);
         return finishAllocation (span->base, size, MEM_ALLOC_ARENA);
     }
 
@@ -2593,23 +2596,31 @@ private:
                 isResized = resizeFrames (getSpan (entry),
                                           (std::max) (toFrames (size + m_overhead), static_cast<size_type> (1)),
                                           released);
+                if (isResized)
+                {
+                    // Before another thread can get frames that are no longer used.
+                    finishResize (ptr, entry, oldSize, size);
+                }
             }
             freeSegments (released);
-            if (!isResized)
-            {
-                return false;
-            }
+            return isResized;
         }
-        else if (size + m_overhead > getCapacity (ptr, entry))
+        if (size + m_overhead > getCapacity (ptr, entry))
         {
             return false;
         }
+        finishResize (ptr, entry, oldSize, size);
+        return true;
+    }
+
+    void
+    finishResize (T* ptr, std::uintptr_t entry, size_type oldSize, size_type size)
+    {
         writeSize (ptr, entry, size);
         if (LOGGING)
         {
             logReallocation (ptr, oldSize, readSize (ptr, entry));
         }
-        return true;
     }
 
     // -- frames.  These functions need the lock of the heap, unless noted. ----

@@ -128,6 +128,11 @@ public:
      * A failed allocation can be logged before them, if there was no memory for
      * a copy but the segment could then be resized.
      *
+     * A GeneralMemContext logs the first two before it asks the arena, since
+     * another thread can get the old address right after that.  If the arena
+     * cannot resize the segment, the old segment and the allocation with its old
+     * size are logged again, as if they were new.
+     *
      * @param   userPtr
      *          the user pointer, which does not change.
      * @param   oldUserSize
