@@ -380,6 +380,50 @@ test7 ()
     return 0;
 }
 
+/** The peak includes sizes that are too small to update the shared counter. */
+static int
+test9 ()
+{
+    char segment[5];
+    {
+        Logger logger;
+        logger.logGetSegment (segment, 100000);
+        logger.logAllocation (segment, 100, cookmem::MEM_ALLOC_SMALL);
+        ASSERT_EQ ((std::size_t) 100, logger.getStats ().getPeakAllocated ());
+        // Also after it was released without logging each allocation.
+        logger.logFreeSegment (segment, 100000);
+        ASSERT_EQ ((std::size_t) 0, logger.getStats ().getCurrentAllocated ());
+        ASSERT_EQ ((std::size_t) 100, logger.getStats ().getPeakAllocated ());
+    }
+
+    // One thread frees what several others allocated.  The shared counter is then
+    // below 0 for a while, which is not a peak.
+    Logger logger;
+    const std::size_t size = STEP - 16;
+    logger.logGetSegment (segment, 100000);
+    const auto run = [] (const std::function<void ()>& function)
+    {
+        // Each thread has other counters.
+        std::thread thread (function);
+        thread.join ();
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        run ([&] { logger.logAllocation (&segment[i], size, cookmem::MEM_ALLOC_SMALL); });
+    }
+    run ([&]
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            logger.logDeallocation (&segment[i], size);
+        }
+    });
+    run ([&] { logger.logAllocation (&segment[4], STEP, cookmem::MEM_ALLOC_SMALL); });
+    ASSERT_EQ (STEP, logger.getStats ().getCurrentAllocated ());
+    ASSERT_EQ (true, logger.getStats ().getPeakAllocated () < 5 * STEP);
+    return 0;
+}
+
 /** A logger that checks whether two threads log an allocation at the same time. */
 class MeetingLogger : public cookmem::NoActionMemLogger
 {
@@ -617,6 +661,7 @@ main (int argc, const char* argv[])
         test6 ();
         test7 ();
         test8 ();
+        test9 ();
     }
     catch (const unittest::UnitTestException& e)
     {
