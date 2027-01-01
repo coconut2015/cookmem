@@ -611,6 +611,16 @@ public:
         {
             newPtr = allocate (size);
         }
+        if (newPtr == nullptr && getTag (entry) == TAG_DIRECT && size > oldSize)
+        {
+            // Before it failed, the allocation released the empty segments.  Resizing
+            // the segment needs less memory than a copy, so it may be possible now.
+            newPtr = resizeDirect (m_arena, getSpan (entry), size, CanResize ());
+            if (newPtr != nullptr)
+            {
+                return newPtr;
+            }
+        }
         if (newPtr == nullptr)
         {
             // Shrinking does not need new memory.
