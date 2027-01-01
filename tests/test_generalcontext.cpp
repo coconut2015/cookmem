@@ -1837,6 +1837,14 @@ public:
     /** Called by resizeSegment () after the segment moved. */
     std::function<void ()>  onMoved;
 
+    ~MovingArena ()
+    {
+        if (m_old != nullptr)
+        {
+            m_arena.freeSegment (m_old, m_oldSize);
+        }
+    }
+
     void*
     getSegment (std::size_t& size)
     {
@@ -1861,6 +1869,10 @@ public:
             return nullptr;
         }
         std::memcpy (segment, ptr, oldSize);
+        if (m_old != nullptr)
+        {
+            m_arena.freeSegment (m_old, m_oldSize);
+        }
         m_old = ptr;
         m_oldSize = oldSize;
         onMoved ();
@@ -1932,6 +1944,32 @@ test25 ()
         context.deallocate (other);
         check (0);
     }
+
+    // At the footprint limit, the segment can grow once the empty ones are released.
+    const std::size_t MB = 1024 * 1024;
+    MovingArena arena;
+    arena.onMoved = [] {};
+    cookmem::GeneralMemContext<MovingArena> context (arena);
+    void* ptrs[10];
+    for (void*& ptr : ptrs)
+    {
+        ptr = context.allocate (MB);
+        ASSERT_EQ (true, ptr != nullptr);
+    }
+    char* large = static_cast<char*> (context.allocate (20 * MB));
+    ASSERT_EQ (true, large != nullptr);
+    large[20 * MB - 1] = 'x';
+    for (void* ptr : ptrs)
+    {
+        context.deallocate (ptr);
+    }
+    ASSERT_EQ (true, context.getFootprint () > 24 * MB);
+    context.setFootprintLimit (context.getFootprint ());
+    large = static_cast<char*> (context.reallocate (large, 24 * MB));
+    ASSERT_EQ (true, large != nullptr);
+    ASSERT_EQ ('x', large[20 * MB - 1]);
+    ASSERT_EQ (true, context.getFootprint () <= context.getFootprintLimit ());
+    context.validate ();
     return 0;
 }
 
