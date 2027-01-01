@@ -502,11 +502,11 @@ transfer caches of tcmalloc.  No code of them is used.
 
 **Thread caches.**  Each thread has an array of free blocks for each size class.  An
 allocation takes the last one, and a deallocation adds one, without a lock or an atomic
-operation.  A cache that is often both empty and full gets larger: up to 2048 blocks,
-or 256 KB for sizes above 128 bytes, 128 KB above 1 KB, and 16 blocks from 8 KB.  Blocks
-that were not needed for some time are given back.  Without padding and a logger,
-`allocate ()` and `deallocate ()` have a short path for this, and call another function
-for all else.
+operation.  A cache that is often both empty and full gets larger: up to 2048 blocks, or
+256 KB for sizes above 128 bytes, 128 KB above 1 KB, and 16 blocks from 8 KB.  Blocks that
+were not needed for some time are given back.  Without padding, and if the logger only
+handles errors, `allocate ()` and `deallocate ()` have a short path for this, and call
+another function for all else.
 
 **Transfer caches.**  When an array is empty or full, up to 128 blocks are exchanged at
 once with an array that all threads share, one for each size class with a lock.  If
@@ -569,13 +569,18 @@ deallocations are logged without it.  Segments, trimming passes and errors are s
 logged with the mutex: they are rare, and a logger can handle them without own locks,
 which would be a problem after `fork ()`.
 
-In both cases, the events of the same memory are in order.  Memory is logged as freed
-before another thread can get it, and as allocated before the caller gets it.
+With the flag `LOGGER_NO_ACTION`, a logger is only told about errors, so nothing else needs
+the mutex.  cookmem::NoActionMemLogger has it.  Your own logger can have it too, if it
+only handles errors.
 
-cookmem::GeneralStatsLogger has this flag.  It has 64 sets of atomic counters, and each
-thread uses one of them, so an allocation usually only writes to memory that no other
-thread writes to.  `getStats ()` adds them up.  The current size is the difference of all
-bytes allocated and freed, so memory can be freed by another thread.
+The events of the same memory are always logged in order, also without a lock.  Memory is
+logged as freed before another thread can get it, and as allocated before the caller gets
+it.
+
+cookmem::GeneralStatsLogger has the flag `LOGGER_THREAD_SAFE`.  It has 64 sets of atomic
+counters, and each thread uses one of them, so an allocation usually only writes to memory
+that no other thread writes to.  `getStats ()` adds them up.  The current size is the
+difference of all bytes allocated and freed, so memory can be freed by another thread.
 
 The peak needs the sum at every moment, which would be a counter that all threads change.
 Instead, each thread only changes this counter when one of its totals passes a multiple

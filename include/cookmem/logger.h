@@ -198,7 +198,14 @@ enum LoggerFlags
      *
      * The other functions, which are called much less often, are always locked.
      */
-    LOGGER_THREAD_SAFE = 1
+    LOGGER_THREAD_SAFE = 1,
+    /**
+     * All functions except logError () do nothing.  A GeneralMemContext then does not
+     * call them, and needs no lock for them.  It still calls logError (), with a lock.
+     *
+     * NoActionMemLogger has this flag.  Use it for a logger that only handles errors.
+     */
+    LOGGER_NO_ACTION = 2
 };
 
 /**
@@ -206,14 +213,15 @@ enum LoggerFlags
  * functions of MemLogger.
  *
  * As with ArenaTraits, the flags are not inherited, since a derived class may replace
- * functions.  If these are thread-safe too, it can use the same flags:
+ * functions.  If the flags are right for these too, it can use the same ones:
  *
  *     template<>
  *     struct cookmem::LoggerTraits<MyLogger> : cookmem::LoggerTraits<cookmem::GeneralStatsLogger>
  *     {
  *     };
  *
- * The specialization must come before the first memory context that uses the logger.
+ * The specialization must come before the first memory context or pool that uses the
+ * logger.
  *
  * @tparam  Logger
  *          the logger.
@@ -281,6 +289,16 @@ public:
     {
         throw Exception (error, message, file, line);
     }
+};
+
+/**
+ * NoActionMemLogger only handles errors.
+ */
+template<>
+struct LoggerTraits<NoActionMemLogger>
+{
+    /** A combination of LoggerFlags. */
+    static const unsigned int flags = LOGGER_NO_ACTION;
 };
 
 /**

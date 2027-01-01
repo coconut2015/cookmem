@@ -232,7 +232,8 @@ allocate memory often, use cookmem::GeneralStatsLogger there:
 
 It has counters for each thread, so threads do not wait for each other.  Only the peak
 number of allocated bytes is not exact: it can be off by up to 16 KB for each thread.
-Your own logger can also work without a lock (see cookmem::LoggerTraits).
+Your own logger can avoid most locks too, if it is thread-safe or only handles errors (see
+cookmem::LoggerFlags).
 
 The default logger,
 cookmem::NoActionMemLogger, does nothing, so the statistics cost nothing unless you ask

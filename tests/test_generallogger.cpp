@@ -494,6 +494,114 @@ test6 ()
     return 0;
 }
 
+/** A logger that counts the calls of its functions. */
+class CountingLogger
+{
+public:
+    int numCalls = 0;
+    int numErrors = 0;
+
+    void
+    logGetSegment (void*, std::size_t) { ++numCalls; }
+
+    void
+    logFreeSegment (void*, std::size_t) { ++numCalls; }
+
+    void
+    logTrimEmptySegments () { ++numCalls; }
+
+    void
+    logAllocation (void*, std::size_t, cookmem::MemAllocType_et) { ++numCalls; }
+
+    void
+    logReallocation (void*, std::size_t, std::size_t) { ++numCalls; }
+
+    void
+    logDeallocation (void*, std::size_t) { ++numCalls; }
+
+    void
+    logError (void*, cookmem::MemError_et, const char*, const char*, int) { ++numErrors; }
+};
+
+/** The same, with the flag LOGGER_NO_ACTION. */
+class ErrorLogger : public CountingLogger { };
+
+/** With both flags. */
+class ParallelErrorLogger : public CountingLogger { };
+
+/** The flag is not inherited. */
+class DerivedErrorLogger : public ErrorLogger { };
+
+namespace cookmem
+{
+template<>
+struct LoggerTraits<ErrorLogger>
+{
+    static const unsigned int flags = LOGGER_NO_ACTION;
+};
+
+template<>
+struct LoggerTraits<ParallelErrorLogger>
+{
+    static const unsigned int flags = LOGGER_NO_ACTION | LOGGER_THREAD_SAFE;
+};
+}
+
+/** Call every function of a logger, and return it. */
+template<class AnyLogger>
+static AnyLogger
+useLogger (std::uint8_t paddingSize)
+{
+    cookmem::SimpleGeneralMemContext<cookmem::MmapArena, AnyLogger> context (paddingSize);
+    for (std::size_t size : { 100, 100000, 5000000 })
+    {
+        void* ptr = context.allocate (size);
+        ASSERT_NE (nullptr, ptr);
+        ASSERT_EQ (true, context.resizeInPlace (ptr, size - 10));
+        ptr = context.reallocate (ptr, size * 2);
+        ASSERT_NE (nullptr, ptr);
+        context.deallocate (ptr);
+    }
+    context.releaseEmptySegments ();
+
+    int numThrown = 0;
+    void* ptr = context.allocate (100);
+    context.deallocate (ptr);
+    try
+    {
+        context.deallocate (ptr);
+    }
+    catch (const cookmem::Exception&)
+    {
+        ++numThrown;
+    }
+    ASSERT_EQ (1, numThrown);
+    AnyLogger result;
+    context.forEachLogger ([&result] (const AnyLogger& logger) { result = logger; });
+    return result;
+}
+
+/** A logger with the flag LOGGER_NO_ACTION is only used for errors. */
+static int
+test8 ()
+{
+    const std::uint8_t paddingSizes[] = { 0, 8 };
+    for (std::uint8_t paddingSize : paddingSizes)
+    {
+        const ErrorLogger logger = useLogger<ErrorLogger> (paddingSize);
+        ASSERT_EQ (0, logger.numCalls);
+        ASSERT_EQ (1, logger.numErrors);
+        const ParallelErrorLogger parallel = useLogger<ParallelErrorLogger> (paddingSize);
+        ASSERT_EQ (0, parallel.numCalls);
+        ASSERT_EQ (1, parallel.numErrors);
+        const DerivedErrorLogger derived = useLogger<DerivedErrorLogger> (paddingSize);
+        ASSERT_EQ (true, derived.numCalls >= 12);
+        ASSERT_EQ (1, derived.numErrors);
+    }
+    ASSERT_EQ (true, cookmem::LoggerTraits<cookmem::NoActionMemLogger>::flags == cookmem::LOGGER_NO_ACTION);
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -508,6 +616,7 @@ main (int argc, const char* argv[])
         test5 ();
         test6 ();
         test7 ();
+        test8 ();
     }
     catch (const unittest::UnitTestException& e)
     {

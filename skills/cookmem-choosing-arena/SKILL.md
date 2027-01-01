@@ -158,7 +158,9 @@ cookmem::SimpleGeneralMemContext<> context;     // used by all threads
   the cache of a thread do not help the others, so allocations can fail early.  If
   threads rarely allocate at the same time, a `SimpleMemContext` with a mutex around
   every call, also for freeing, uses the memory better.
-- Do not give it a logger for normal use, since every call then locks it.
+- Do not give it a logger for normal use, since every call then locks it.  For statistics,
+  use `GeneralStatsLogger`.  A logger of your own that only handles errors needs the flag
+  `LOGGER_NO_ACTION` in `LoggerTraits`, and is then not locked for other calls.
 - For memory of one thread only, `CachedMemContext` needs less memory, and is about as
   fast or faster for large blocks and growing buffers.  `GeneralMemContext` is much
   faster for many small and mixed sizes.  Measure if speed matters.
