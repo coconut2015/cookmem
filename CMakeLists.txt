@@ -255,6 +255,23 @@ target_link_libraries(test_generalcontext_nomemory Threads::Threads)
 add_test(NAME test_generalcontext_nomemory
 	COMMAND test_generalcontext_nomemory)
 
+# .. test_generalcontext_fork
+add_executable(test_generalcontext_fork
+	tests/test_generalcontext_fork.cpp)
+target_link_libraries(test_generalcontext_fork Threads::Threads)
+if (COVERAGE)
+	target_compile_definitions(test_generalcontext_fork PRIVATE COOKMEM_TEST_COVERAGE=1)
+endif ()
+add_test(NAME test_generalcontext_fork
+	COMMAND test_generalcontext_fork)
+if (APPLE)
+	# With the other policy for mutexes, "fairshare".
+	add_test(NAME test_generalcontext_fork_fairshare
+		COMMAND test_generalcontext_fork)
+	set_tests_properties(test_generalcontext_fork_fairshare PROPERTIES
+		ENVIRONMENT "PTHREAD_MUTEX_DEFAULT_POLICY=1")
+endif ()
+
 # .. test_generalcontext
 add_executable(test_generalcontext
 	tests/test_generalcontext.cpp)
@@ -315,6 +332,7 @@ endif ()
 # warning enabled and treated as an error.
 add_executable(test_warnings
 	tests/test_warnings.cpp)
+target_link_libraries(test_warnings Threads::Threads)
 if (MSVC)
 	target_compile_options(test_warnings PRIVATE /W4 /WX)
 else ()

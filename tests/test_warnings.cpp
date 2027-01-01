@@ -19,7 +19,7 @@
 // the loggers, padding, the STL allocators, and create () and destroy ().
 #include <vector>
 
-#include <cookmem.h>
+#include <cookmem_mt.h>
 #include "unittest.h"
 
 typedef cookmem::SimpleMemContext<cookmem::MmapArena, cookmem::StatsLogger, cookmem::PtrAVLTree> AvlContext;
@@ -96,6 +96,23 @@ test2 ()
     return 0;
 }
 
+static int
+test3 ()
+{
+    cookmem::SimpleGeneralMemContext<> memCtx;
+    cookmem::SimpleGeneralMemContext<cookmem::MmapArena, cookmem::StatsLogger> statsCtx (cookmem::MAX_PADDING_SIZE);
+    for (std::size_t size = 1; size < 3000000; size = size * 3)
+    {
+        memCtx.deallocate (memCtx.reallocate (memCtx.allocate (size), size * 2));
+        statsCtx.deallocate (statsCtx.reallocate (statsCtx.allocate (size), size * 2));
+    }
+    memCtx.destroy (memCtx.create<int> (7));
+    memCtx.validate ();
+    statsCtx.validate ();
+    memCtx.releaseAll ();
+    return 0;
+}
+
 int
 main ()
 {
@@ -103,6 +120,7 @@ main ()
     {
         ASSERT_EQ (0, test1 ());
         ASSERT_EQ (0, test2 ());
+        ASSERT_EQ (0, test3 ());
     }
     catch (const unittest::UnitTestException& ex)
     {
