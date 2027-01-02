@@ -653,7 +653,7 @@ test11 ()
 {
     int numTries = 0;
     const auto start = std::chrono::steady_clock::now ();
-    ASSERT_EQ (false, cookmem::tryLockForFork ([&numTries] ()
+    ASSERT_EQ (false, cookmem::tryLockForShortTime ([&numTries] ()
     {
         ++numTries;
         std::this_thread::sleep_for (std::chrono::milliseconds (2));

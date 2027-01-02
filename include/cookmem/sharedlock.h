@@ -27,14 +27,15 @@ namespace cookmem
 
 /// @cond INTERNAL
 /**
- * Internal use.  Try to get a lock for about 10 ms, before fork ().  See ForkHandler.
+ * Internal use.  Try to get a lock for about 10 ms, such as before fork ().  See
+ * ForkHandler.
  *
  * @param   tryLock
  *          called as tryLock (), and returns whether it got the lock.
  */
 template<class TryLock>
 inline bool
-tryLockForFork (TryLock tryLock)
+tryLockForShortTime (TryLock tryLock)
 {
     if (tryLock ())
     {
@@ -108,7 +109,7 @@ public:
     unlock () { m_locked.store (false, std::memory_order_seq_cst); }
 
     bool
-    lockForFork () { return tryLockForFork ([this] { return tryLock (); }); }
+    lockForFork () { return tryLockForShortTime ([this] { return tryLock (); }); }
 
     void
     unlockAfterFork (bool) { unlock (); }
@@ -164,7 +165,7 @@ public:
             return true;
         }
         m_isForkWaiting.store (true, std::memory_order_relaxed);
-        const bool isLocked = tryLockForFork ([this] { return m_mutex.try_lock (); });
+        const bool isLocked = tryLockForShortTime ([this] { return m_mutex.try_lock (); });
         m_isForkWaiting.store (false, std::memory_order_relaxed);
         if (isLocked)
         {
