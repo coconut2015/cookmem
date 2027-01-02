@@ -16,6 +16,7 @@
 #include <cookmem.h>
 #include <cookmem/generalcontext.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <new>
 #include <set>
 #include <string>
@@ -2337,6 +2339,226 @@ test29 ()
     return 0;
 }
 
+/** The first two threads that need a segment wait for each other, so they use different heaps. */
+struct MeetingArena : public cookmem::MmapArena
+{
+    void*
+    getSegment (std::size_t& size)
+    {
+        if (++m_numCalls <= 2)
+        {
+            // This has a time limit, so that the test cannot hang.
+            for (int i = 0; i < 10000 && m_numCalls < 2; ++i)
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (1));
+            }
+        }
+        return cookmem::MmapArena::getSegment (size);
+    }
+
+    std::atomic<int>    m_numCalls { 0 };
+};
+
+/** Uses the context itself while a heap is locked. */
+struct CallbackArena : public cookmem::MmapArena
+{
+    void*
+    getSegment (std::size_t& size)
+    {
+        if (m_callback)
+        {
+            std::function<void ()> callback;
+            callback.swap (m_callback);
+            callback ();
+        }
+        return cookmem::MmapArena::getSegment (size);
+    }
+
+    std::function<void ()>  m_callback;
+};
+
+namespace cookmem
+{
+template<>
+struct ArenaTraits<MeetingArena>
+{
+    static const unsigned int flags = ARENA_THREAD_SAFE;
+};
+
+template<>
+struct ArenaTraits<CallbackArena>
+{
+    // The test uses only one thread.
+    static const unsigned int flags = ARENA_THREAD_SAFE;
+};
+}
+
+/** A thread uses the free memory of other heaps before it gets more segments. */
+static int
+test30 ()
+{
+    const std::size_t size = 1000000;
+    cookmem::SimpleGeneralMemContext<MeetingArena> context;
+    std::atomic<int> numReady (0);
+    std::atomic<bool> isFreed (false);
+    std::size_t footprint = 0;
+    bool isAllocated = true;
+    std::thread thread ([&] {
+        void* first = context.allocate (size);
+        isAllocated = first != nullptr;
+        ++numReady;
+        while (!isFreed)
+        {
+            std::this_thread::yield ();
+        }
+        footprint = context.getFootprint ();
+        std::vector<void*> ptrs;
+        for (int i = 0; i < 10; ++i)
+        {
+            ptrs.push_back (context.allocate (size));
+        }
+        footprint = context.getFootprint () - footprint;
+        for (void* ptr : ptrs)
+        {
+            isAllocated = isAllocated && ptr != nullptr;
+            context.deallocate (ptr);
+        }
+        context.deallocate (first);
+    });
+    std::vector<void*> ptrs;
+    for (int i = 0; i < 80; ++i)
+    {
+        ptrs.push_back (context.allocate (size));
+    }
+    const bool isFilled = std::find (ptrs.begin (), ptrs.end (), nullptr) == ptrs.end ();
+    while (numReady == 0)
+    {
+        std::this_thread::yield ();
+    }
+    // Some blocks stay, so that the segments are not released.
+    for (std::size_t i = 0; i < ptrs.size (); ++i)
+    {
+        if (i % 8 != 0)
+        {
+            context.deallocate (ptrs[i]);
+        }
+    }
+    isFreed = true;
+    thread.join ();
+    ASSERT_EQ (true, isFilled);
+    ASSERT_EQ (true, isAllocated);
+    // At most one segment for a part of the blocks.
+    ASSERT_EQ (true, footprint <= (static_cast<std::size_t> (4) << 20));
+    context.validate ();
+    for (std::size_t i = 0; i < ptrs.size (); i += 8)
+    {
+        context.deallocate (ptrs[i]);
+    }
+    context.validate ();
+    return 0;
+}
+
+/** If one thread allocates and another one frees, the memory is used again. */
+static int
+test31 ()
+{
+    const std::size_t maxUsed = static_cast<std::size_t> (40) << 20;
+    Context context;
+    std::mutex mutex;
+    std::vector<std::pair<void*, std::size_t>> blocks;
+    std::atomic<std::size_t> used (0);
+    std::atomic<bool> isDone (false);
+    std::thread consumer ([&] {
+        unsigned int random = 1;
+        for (;;)
+        {
+            const bool isLast = isDone;
+            std::pair<void*, std::size_t> block (nullptr, 0);
+            {
+                std::lock_guard<std::mutex> lock (mutex);
+                if (!blocks.empty ())
+                {
+                    random = random * 1103515245u + 12345u;
+                    std::swap (blocks[(random >> 8) % blocks.size ()], blocks.back ());
+                    block = blocks.back ();
+                    blocks.pop_back ();
+                }
+            }
+            if (block.first != nullptr)
+            {
+                context.deallocate (block.first);
+                used -= block.second;
+            }
+            else if (isLast)
+            {
+                return;
+            }
+        }
+    });
+    int numFailed = 0;
+    unsigned int random = 7;
+    for (int i = 0; i < 100000; ++i)
+    {
+        while (used > maxUsed)
+        {
+            std::this_thread::yield ();
+        }
+        random = random * 1103515245u + 12345u;
+        const std::size_t size = 33000 + (random >> 8) % 170000;
+        used += size;
+        void* ptr = context.allocate (size);
+        if (ptr == nullptr)
+        {
+            // This fails below, after the other thread has ended.
+            used -= size;
+            ++numFailed;
+            continue;
+        }
+        std::lock_guard<std::mutex> lock (mutex);
+        blocks.push_back (std::make_pair (ptr, size));
+    }
+    isDone = true;
+    consumer.join ();
+    ASSERT_EQ (0, numFailed);
+    // It is much less, unless the system stops a thread at a bad time.
+    ASSERT_EQ (true, context.getMaxFootprint () <= maxUsed * 4);
+    context.validate ();
+    return 0;
+}
+
+/**
+ * A thread does not wait forever for the lock of a heap that it has itself.  An arena must not
+ * use the context, but this is the simplest way to get there.
+ */
+static int
+test32 ()
+{
+    CallbackArena arena;
+    cookmem::GeneralMemContext<CallbackArena> context (arena);
+    void* ptr1 = context.allocate (1000000);
+    void* ptr2 = nullptr;
+    bool isCalled = false;
+    arena.m_callback = [&] {
+        isCalled = true;
+        ptr2 = context.allocate (1000000);
+    };
+    std::vector<void*> ptrs;
+    while (!isCalled)
+    {
+        ptrs.push_back (context.allocate (1000000));
+    }
+    ASSERT_EQ (true, ptr2 != nullptr);
+    context.validate ();
+    for (void* ptr : ptrs)
+    {
+        context.deallocate (ptr);
+    }
+    context.deallocate (ptr1);
+    context.deallocate (ptr2);
+    context.validate ();
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -2375,6 +2597,9 @@ main (int argc, const char* argv[])
 #endif
         test28 ();
         test29 ();
+        test30 ();
+        test31 ();
+        test32 ();
     }
     catch (const unittest::UnitTestException& e)
     {

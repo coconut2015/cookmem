@@ -832,6 +832,7 @@ public:
             Heap& heap = m_heaps[h];
             size_type numFrames = 0;
             size_type numEmptyFrames = 0;
+            size_type numFreeFrames = 0;
             size_type numFreeSpans = 0;
             for (Segment* segment = heap.segments; segment != nullptr; segment = segment->next)
             {
@@ -855,6 +856,7 @@ public:
                         COOKMEM_ASSERT (!isPrevFree);
                         COOKMEM_ASSERT (m_frameMap.get (base + (span->numFrames - 1) * SizeClasses::FRAME_SIZE) == entry);
                         ++numFreeSpans;
+                        numFreeFrames += span->numFrames;
                     }
                     else if (tag != TAG_LARGE)
                     {
@@ -876,6 +878,8 @@ public:
             }
             COOKMEM_ASSERT (numFrames == heap.numFrames);
             COOKMEM_ASSERT (numEmptyFrames == heap.numEmptyFrames);
+            COOKMEM_ASSERT (numFreeFrames == heap.numFreeFrames.load ());
+            (void) numFreeFrames;
             for (unsigned int i = 0; i < NUM_FREE_BINS; ++i)
             {
                 COOKMEM_ASSERT ((heap.freeBins[i].first != nullptr) == ((heap.freeBinMap[i / 32] >> (i % 32) & 1) != 0));
@@ -1115,6 +1119,7 @@ private:
     static const std::uint32_t  MAX_BATCH = 128;
 
     struct Heap;
+    struct ThreadState;
 
     struct Segment
     {
@@ -1239,6 +1244,8 @@ private:
         char            padding1[CACHE_LINE];
         /** Protects everything about the frames and segments of the heap. */
         SharedLock      lock;
+        /** The thread that locked it last to allocate.  It is only compared, and may have exited. */
+        std::atomic<const ThreadState*> user;
         Segment*        segments;
         /** Only used in the first heap. */
         SpanList        directSpans;
@@ -1250,6 +1257,8 @@ private:
         size_type       numEmptyFrames;
         /** The smallest numEmptyFrames since the last trimming. */
         size_type       lowestEmptyFrames;
+        /** The number of frames in free spans.  Only changed with the lock. */
+        std::atomic<size_type>  numFreeFrames;
         size_type       numCalls;
         Clock::time_point   lastTrim;
         SpanList        freeBins[NUM_FREE_BINS];
@@ -1258,6 +1267,7 @@ private:
         Heap ()
         : padding1 (),
           lock (),
+          user (nullptr),
           segments (nullptr),
           directSpans (),
           unusedSpans (nullptr),
@@ -1265,6 +1275,7 @@ private:
           numFrames (0),
           numEmptyFrames (0),
           lowestEmptyFrames (0),
+          numFreeFrames (0),
           numCalls (0),
           lastTrim (Clock::now ()),
           freeBins (),
@@ -2806,6 +2817,7 @@ private:
         const unsigned int bin = getFreeBin (span->numFrames);
         heap.freeBins[bin].add (span);
         heap.freeBinMap[bin / 32] |= static_cast<std::uint32_t> (1) << (bin % 32);
+        heap.numFreeFrames.store (heap.numFreeFrames.load (std::memory_order_relaxed) + span->numFrames, std::memory_order_relaxed);
         if (span->numFrames == span->segment->numFrames)
         {
             heap.numEmptyFrames += span->numFrames;
@@ -2826,6 +2838,7 @@ private:
         {
             heap.freeBinMap[bin / 32] &= ~(static_cast<std::uint32_t> (1) << (bin % 32));
         }
+        heap.numFreeFrames.store (heap.numFreeFrames.load (std::memory_order_relaxed) - span->numFrames, std::memory_order_relaxed);
         if (span->numFrames == span->segment->numFrames)
         {
             heap.numEmptyFrames -= span->numFrames;
@@ -2907,6 +2920,10 @@ private:
     {
         heap = &lockAnyHeap ();
         Span* span = findFreeSpan (*heap, numFrames);
+        if (span == nullptr && hasManyFreeFrames ())
+        {
+            span = findInOtherHeaps (numFrames, heap);
+        }
         if (span == nullptr && addSegment (*heap, numFrames))
         {
             span = findFreeSpan (*heap, numFrames);
@@ -2943,6 +2960,63 @@ private:
         return span;
     }
 
+    /**
+     * Check if more than two thirds of the frames are free, and more than what is kept
+     * anyway.  Then it is better to use them than to get another segment, although this
+     * can disturb other threads.  With a lower limit, large blocks are slower if there are
+     * more threads than processors.
+     */
+    bool
+    hasManyFreeFrames () const
+    {
+        // Other threads can change the numbers meanwhile, so this is an estimate.
+        const size_type numFrames = m_numFrames.load (std::memory_order_relaxed);
+        if (numFrames <= MIN_KEPT_FRAMES)
+        {
+            return false;
+        }
+        size_type numFree = 0;
+        for (unsigned int i = 0; i < getNumHeaps (); ++i)
+        {
+            numFree += m_heaps[i].numFreeFrames.load (std::memory_order_relaxed);
+        }
+        return numFree > MIN_KEPT_FRAMES &&
+               numFree > numFrames / 3 * 2;
+    }
+
+    /**
+     * Find free frames in the heaps that are not locked.  The thread does not become the
+     * user of the heap, since it stays with its own.
+     *
+     * @param [in,out]  heap
+     *          the locked heap.  If there is a result, this heap is unlocked and replaced
+     *          with the one of the result, which is locked.
+     */
+    Span*
+    findInOtherHeaps (size_type numFrames, Heap*& heap)
+    {
+        for (unsigned int i = 0; i < getNumHeaps (); ++i)
+        {
+            Heap& other = m_heaps[i];
+            // Waiting for a lock here could be a deadlock, since this thread has one already.
+            if (&other == heap ||
+                other.numFreeFrames.load (std::memory_order_relaxed) < numFrames ||
+                !other.lock.tryLock ())
+            {
+                continue;
+            }
+            Span* span = findFreeSpan (other, numFrames);
+            if (span != nullptr)
+            {
+                heap->lock.unlock ();
+                heap = &other;
+                return span;
+            }
+            other.lock.unlock ();
+        }
+        return nullptr;
+    }
+
     unsigned int
     getNumHeaps () const { return m_numHeaps.load (std::memory_order_acquire); }
 
@@ -2957,19 +3031,38 @@ private:
     }
 
     /**
-     * Lock the heap that the thread used last.  If another thread has the lock, both
-     * would keep disturbing each other, so this thread uses another heap from now on.
+     * Lock the heap that the thread used last.  If another thread allocates from it too,
+     * both would keep disturbing each other, so this thread uses another heap from now on.
+     *
+     * If no other thread allocated from it, the lock is mostly taken for a short time to
+     * free memory.  Then this waits, but not longer than about 10 ms.  Otherwise the
+     * thread would leave the free memory of each heap behind, and get more segments for
+     * the next one.
      */
     Heap&
     lockAnyHeap ()
     {
-        unsigned int& index = getThreadState ().heap;
+        ThreadState& state = getThreadState ();
+        unsigned int& index = state.heap;
         unsigned int count = getNumHeaps ();
         index %= count;
+        if (m_heaps[index].user.load (std::memory_order_relaxed) == &state)
+        {
+            // There must be a limit.  The thread can have the lock itself, if it is in a
+            // function of the arena or the logger, and others can take it again and again.
+            SharedLock& lock = m_heaps[index].lock;
+            if (tryLockForShortTime ([&lock] { return lock.tryLock (); }))
+            {
+                // Another thread can have used the heap meanwhile.
+                m_heaps[index].user.store (&state, std::memory_order_relaxed);
+                return m_heaps[index];
+            }
+        }
         for (unsigned int i = 0; i <= count; ++i)
         {
             if (m_heaps[index].lock.tryLock ())
             {
+                m_heaps[index].user.store (&state, std::memory_order_relaxed);
                 return m_heaps[index];
             }
             if (count < m_maxHeaps &&
@@ -2983,6 +3076,7 @@ private:
             }
         }
         m_heaps[index].lock.lock ();
+        m_heaps[index].user.store (&state, std::memory_order_relaxed);
         return m_heaps[index];
     }
 
@@ -3181,6 +3275,7 @@ private:
             heap.numFrames = 0;
             heap.numEmptyFrames = 0;
             heap.lowestEmptyFrames = 0;
+            heap.numFreeFrames.store (0, std::memory_order_relaxed);
         }
         m_numFrames.store (0, std::memory_order_relaxed);
         m_numEmptyFrames.store (0, std::memory_order_relaxed);
