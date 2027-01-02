@@ -58,6 +58,11 @@ typedef enum
  * Except for logError (), the functions must not throw exceptions.  The memory
  * pool does not handle exceptions from them, so an exception can leak memory or
  * damage the pool.
+ *
+ * The functions must not use the memory context that calls them, also not indirectly.  This
+ * includes new, delete, malloc () and free () if the program replaces them with this
+ * context.  Only logError () can call getSize (), and forEachAllocation () of a context for
+ * one thread.
  */
 class MemLogger
 {

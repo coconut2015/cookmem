@@ -420,6 +420,9 @@ the functions up to C++17, and also works with C++11:
   With C++14 or older, it does not have the versions for C++17.  On Linux, link the
   program with `-pthread`.
 * Do not destroy the context, and do not call its `releaseAll ()`.
+* If you give the context an arena or a logger of your own, its functions must not use these
+  `new` and `delete`, also not through `std::string` or a container.  The program can hang
+  otherwise.
 * On Linux and macOS, shared libraries usually use the functions of the program too.  On
   Windows, each DLL has its own, unless it is replaced there as well.  Memory must then be
   freed by the module that allocated it.

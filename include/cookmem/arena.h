@@ -35,6 +35,10 @@ namespace cookmem
  * throw exceptions.  The memory pool does not handle exceptions from them, so an
  * exception can leak memory or damage the pool.  If getSegment () or
  * resizeSegment () fails, it returns nullptr instead.
+ *
+ * The functions, including releaseAll (), must not use the memory context that calls them,
+ * also not indirectly.  This includes new, delete, malloc () and free () if the program
+ * replaces them with this context.
  */
 class MemArena
 {

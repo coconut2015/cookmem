@@ -202,6 +202,11 @@ An arena is a class with these functions.  It needs no base class:
 since an exception can leak memory or damage the pool.  Catch exceptions inside
 them, for example if `getSegment ()` uses `new` or adds to a container.
 
+The functions of an arena or a logger must not allocate or free memory of the context that
+calls them.  The context can hang or damage its memory otherwise.  If the program replaces
+`new` and `delete` with this context, this includes `std::string` and containers, unless
+they have an allocator that does not use it.
+
 Use it as `SimpleMemContext<MyArena>`, or as `CachedMemContext<MyArena>` if
 its segments are expensive to get.  With both, `MyArena` needs a default
 constructor.

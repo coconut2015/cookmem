@@ -58,6 +58,20 @@ cookmem::GeneralMemContext has these limits:
 * On 64-bit platforms, a custom arena must return segments with addresses of at most 48
   bits, without counting the tag in the highest byte.  Others are not used.
 
+### Your Own Arena or Logger
+
+The functions of an arena or a logger must not use the context that calls them, for
+example to allocate or free memory.  A cookmem::GeneralMemContext can then wait forever for
+a lock that the thread already has.  During `releaseAll ()`, every context can give out
+memory of a segment that it has already released.  Only `logError ()` can call
+`getSize ()`, and `forEachAllocation ()` of a context for one thread.
+
+This can happen by accident if the program replaces `new` and `delete` with the context (see
+\ref replaceNew "Replacing new and malloc"): then a `std::string` or a container in the
+arena or the logger uses it too.  Instead, use memory that exists already, functions such
+as `std::malloc ()` if they are not replaced too, or another context that does not use this
+one.
+
 ### Alignment
 
 Every pointer returned by `allocate ()` of a memory context is aligned to
