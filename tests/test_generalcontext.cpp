@@ -2559,6 +2559,46 @@ test32 ()
     return 0;
 }
 
+/** Using a context with fewer heaps does not make a thread leave its heap. */
+static int
+test33 ()
+{
+    const std::size_t size = 1000000;
+    MeetingArena arena;
+    MeetingArena arena2;
+    // There is nothing to wait for.
+    arena2.m_numCalls = 2;
+    cookmem::GeneralMemContext<MeetingArena> context (arena);
+    cookmem::GeneralMemContext<MeetingArena> context2 (arena2);
+    std::mutex mutex;
+    std::atomic<int> numReady { 0 };
+    int numSame = 0;
+    const auto useBoth = [&] {
+        // The threads get a segment at the same time, so they use two heaps.
+        void* first = context.allocate (size);
+        // A heap that is still locked would also make the other thread leave it.
+        ++numReady;
+        while (numReady < 2)
+        {
+            std::this_thread::yield ();
+        }
+        std::lock_guard<std::mutex> lock (mutex);
+        void* ptr1 = context.allocate (size);
+        context.deallocate (ptr1);
+        context2.deallocate (context2.allocate (size));
+        void* ptr2 = context.allocate (size);
+        numSame += ptr1 != nullptr && ptr1 == ptr2;
+        context.deallocate (ptr2);
+        context.deallocate (first);
+    };
+    std::thread thread (useBoth);
+    useBoth ();
+    thread.join ();
+    ASSERT_EQ (2, numSame);
+    context.validate ();
+    return 0;
+}
+
 int
 main (int argc, const char* argv[])
 {
@@ -2600,6 +2640,7 @@ main (int argc, const char* argv[])
         test30 ();
         test31 ();
         test32 ();
+        test33 ();
     }
     catch (const unittest::UnitTestException& e)
     {
