@@ -810,6 +810,32 @@ test13 ()
     return 0;
 }
 
+/** In the child process, a new thread gets the cache of a thread that is lost. */
+static int
+test14 ()
+{
+    cookmem::MmapArena arena;
+    Context context (arena);
+    context.deallocate (context.allocate (100));
+    std::atomic<bool> isReady (false);
+    Workers workers (1, [&context, &isReady] (unsigned int)
+    {
+        context.deallocate (context.allocate (100));
+        isReady = true;
+    });
+    while (!isReady)
+    {
+        std::this_thread::yield ();
+    }
+    runChild ([&context] ()
+    {
+        std::thread thread ([&context] () { context.deallocate (context.allocate (100)); });
+        thread.join ();
+        ASSERT_EQ (2u, context.getNumThreadCaches ());
+    });
+    return 0;
+}
+
 int
 main ()
 {
@@ -830,6 +856,7 @@ main ()
         test11 ();
         test12 ();
         test13 ();
+        test14 ();
     }
     catch (const unittest::UnitTestException& e)
     {

@@ -1318,6 +1318,8 @@ private:
         ThreadCache*    nextParked;
         std::uint32_t   numSlowCalls;
         std::uint32_t   numFlushRequests;
+        /** The thread that uses it, unless it is parked. */
+        std::thread::id owner;
         bool            isParked;
         // The slots of all bins follow.
     };
@@ -1759,22 +1761,24 @@ private:
      *
      * Their threads can have been changing them, so the blocks in them are not used
      * again.
+     *
+     * The ThreadState cannot tell which caches this thread uses.  A shared library with
+     * hidden symbols has its own, so a thread can have several caches of a pool.
      */
     void
     parkLostCaches ()
     {
-        const ThreadCache* used = nullptr;
-        for (const ThreadEntry* entry = getThreadState ().entries; entry != nullptr; entry = entry->next)
-        {
-            if (entry->link == m_link)
-            {
-                used = entry->cache;
-            }
-        }
+        // The pool, and each cache that this thread uses.
+        size_type numUsers = 1;
         for (ThreadCache* cache = m_caches; cache != nullptr; cache = cache->next)
         {
-            if (cache == used || cache->isParked)
+            if (cache->isParked)
             {
+                continue;
+            }
+            if (cache->owner == std::this_thread::get_id ())
+            {
+                ++numUsers;
                 continue;
             }
             for (unsigned int c = 1; c < SizeClasses::COUNT; ++c)
@@ -1784,8 +1788,8 @@ private:
             }
             addParkedCache (cache);
         }
-        // Those threads can never release the link.  Only the pool and this thread can.
-        m_link->numUsers.store (used != nullptr ? 2 : 1, std::memory_order_relaxed);
+        // The other threads can never release the link.
+        m_link->numUsers.store (numUsers, std::memory_order_relaxed);
     }
 
     // -- thread caches -------------------------------------------------------
@@ -1863,6 +1867,7 @@ private:
             entry->cache->next = m_caches;
             m_caches = entry->cache;
         }
+        entry->cache->owner = std::this_thread::get_id ();
         m_link->numUsers.fetch_add (1, std::memory_order_relaxed);
         entry->link = m_link;
         return entry;
@@ -1949,11 +1954,12 @@ private:
         {
             numSlots += m_classes[c].maxCacheCapacity;
         }
-        ThreadCache* cache = static_cast<ThreadCache*> (std::calloc (1, sizeof (ThreadCache) + numSlots * sizeof (void*)));
-        if (cache == nullptr)
+        void* memory = std::calloc (1, sizeof (ThreadCache) + numSlots * sizeof (void*));
+        if (memory == nullptr)
         {
             return nullptr;
         }
+        ThreadCache* cache = ::new (memory) ThreadCache ();
         void** slots = static_cast<void**> (static_cast<void*> (cache + 1));
         for (unsigned int c = 1; c < SizeClasses::COUNT; ++c)
         {
