@@ -71,7 +71,7 @@ suitable include directory.
 ### Version
 
 The version of CookMem is available through the macros in `cookmem/version.h`,
-which every CookMem header includes:
+which `cookmem.h` and `cookmem_mt.h` include:
 
 * `COOKMEM_VERSION_MAJOR`, `COOKMEM_VERSION_MINOR` and `COOKMEM_VERSION_PATCH`
 * `COOKMEM_VERSION` - a single number for comparisons, such as 10203 for 1.2.3

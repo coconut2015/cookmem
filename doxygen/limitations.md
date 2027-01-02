@@ -18,9 +18,9 @@ cookmem::GeneralMemContext has these limits:
   another once a whole slab is free.
 * The first segment has at least 1 MB, unless the arena or the footprint limit only allows a
   smaller one.
-* Without padding, a double free is only detected right away if the memory was not
-  written or reused after the first one.  Otherwise it can be reported later, by a
-  call that empties a cache, or not at all.
+* A double free of a small block may not be detected right away if the start of the block
+  was written after the first one, or if the block was reused.  Padding does not change
+  this.  It can then be reported later, by a call that empties a cache, or not at all.
 * A pointer into the middle of a small block is only reported in debug builds.
 * If a thread ends without running thread-local destructors, its cache stays in use
   until the context is destroyed, or `releaseAll ()` is called.

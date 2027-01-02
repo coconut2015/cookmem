@@ -73,7 +73,8 @@ space is part of the footprint, and other allocations can use it.
 cookmem::GeneralMemContext differs in two points.  It uses `mremap` only for memory
 with a segment of its own, which is usually memory of 4 MB or more.  If memory above
 32 KB grows by a small step and has to be copied, the new memory gets the extra space
-when possible, which then belongs to this allocation only.
+when possible.  With a segment of its own, it keeps this space.  Otherwise, the next step
+can give back what it does not need, and other allocations can then use it.
 
 For large buffers it is still best to grow by a factor, such as 1.5 or 2, as
 `std::vector` does.
