@@ -2526,7 +2526,10 @@ test31 ()
     return 0;
 }
 
-/** An arena can allocate from the context while this gets a segment for the same thread. */
+/**
+ * A thread does not wait forever for the lock of a heap that it has itself.  An arena must not
+ * use the context, but this is the simplest way to get there.
+ */
 static int
 test32 ()
 {
