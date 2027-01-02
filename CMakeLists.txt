@@ -272,20 +272,20 @@ if (APPLE)
 		ENVIRONMENT "PTHREAD_MUTEX_DEFAULT_POLICY=1")
 endif ()
 
-# .. test_generalcontext_library
+# .. test_generalcontext_fork_library
 if (UNIX)
-	add_library(test_generalcontext_module SHARED
-		tests/test_generalcontext_library.cpp)
-	target_compile_definitions(test_generalcontext_module PRIVATE COOKMEM_TEST_LIBRARY=1)
-	add_executable(test_generalcontext_library
-		tests/test_generalcontext_library.cpp)
-	set_target_properties(test_generalcontext_module test_generalcontext_library PROPERTIES
+	add_library(test_generalcontext_fork_module SHARED
+		tests/test_generalcontext_fork_library.cpp)
+	target_compile_definitions(test_generalcontext_fork_module PRIVATE COOKMEM_TEST_LIBRARY=1)
+	add_executable(test_generalcontext_fork_library
+		tests/test_generalcontext_fork_library.cpp)
+	set_target_properties(test_generalcontext_fork_module test_generalcontext_fork_library PROPERTIES
 		CXX_VISIBILITY_PRESET hidden
 		VISIBILITY_INLINES_HIDDEN ON)
-	target_link_libraries(test_generalcontext_module Threads::Threads)
-	target_link_libraries(test_generalcontext_library test_generalcontext_module Threads::Threads)
-	add_test(NAME test_generalcontext_library
-		COMMAND test_generalcontext_library)
+	target_link_libraries(test_generalcontext_fork_module Threads::Threads)
+	target_link_libraries(test_generalcontext_fork_library test_generalcontext_fork_module Threads::Threads)
+	add_test(NAME test_generalcontext_fork_library
+		COMMAND test_generalcontext_fork_library)
 endif ()
 
 # .. test_generalcontext
