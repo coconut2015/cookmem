@@ -1377,7 +1377,7 @@ private:
         Link*           link;
         ThreadCache*    cache;
         ThreadEntry*    entries;
-        /** The index of the heap that the thread used last, as a hint. */
+        /** The index of the heap to try first in each pool, modulo the number of its heaps. */
         unsigned int    heap;
         bool            isExiting;
     };
@@ -3043,9 +3043,10 @@ private:
     lockAnyHeap ()
     {
         ThreadState& state = getThreadState ();
-        unsigned int& index = state.heap;
         unsigned int count = getNumHeaps ();
-        index %= count;
+        // The thread has one index for all pools.  Another pool can have more heaps, so the
+        // result is not stored.
+        unsigned int index = state.heap % count;
         if (m_heaps[index].user.load (std::memory_order_relaxed) == &state)
         {
             // There must be a limit.  The thread can have the lock itself, if it is in a
@@ -3074,6 +3075,7 @@ private:
             {
                 index = (index + 1) % count;
             }
+            state.heap = index;
         }
         m_heaps[index].lock.lock ();
         m_heaps[index].user.store (&state, std::memory_order_relaxed);
