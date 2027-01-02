@@ -272,6 +272,22 @@ if (APPLE)
 		ENVIRONMENT "PTHREAD_MUTEX_DEFAULT_POLICY=1")
 endif ()
 
+# .. test_generalcontext_library
+if (UNIX)
+	add_library(test_generalcontext_module SHARED
+		tests/test_generalcontext_library.cpp)
+	target_compile_definitions(test_generalcontext_module PRIVATE COOKMEM_TEST_LIBRARY=1)
+	add_executable(test_generalcontext_library
+		tests/test_generalcontext_library.cpp)
+	set_target_properties(test_generalcontext_module test_generalcontext_library PROPERTIES
+		CXX_VISIBILITY_PRESET hidden
+		VISIBILITY_INLINES_HIDDEN ON)
+	target_link_libraries(test_generalcontext_module Threads::Threads)
+	target_link_libraries(test_generalcontext_library test_generalcontext_module Threads::Threads)
+	add_test(NAME test_generalcontext_library
+		COMMAND test_generalcontext_library)
+endif ()
+
 # .. test_generalcontext
 add_executable(test_generalcontext
 	tests/test_generalcontext.cpp)
